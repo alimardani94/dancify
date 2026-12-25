@@ -71,6 +71,17 @@ enum PauseReason: Equatable, Sendable {
         }
     }
 
+    /// Ordinary windows of any app, in screen points from the bottom left. They hide the desktop behind them.
+    @MainActor static var windowsInTheWay: [CGRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let height = NSScreen.screens.first?.frame.height else { return [] }
+        return list.compactMap { w in
+            guard w[kCGWindowLayer as String] as? Int == 0, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let box = w[kCGWindowBounds as String] as? NSDictionary, let f = CGRect(dictionaryRepresentation: box) else { return nil }
+            return CGRect(x: f.minX, y: height - f.maxY, width: f.width, height: f.height)
+        }
+    }
+
     /// A window as the window server lists it, measured from the top left.
     struct Window { var frame: CGRect, layer = 0, isFront = false }
 

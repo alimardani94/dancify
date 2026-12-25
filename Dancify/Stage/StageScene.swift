@@ -35,6 +35,7 @@ final class StageScene {
     let rig: any Rig
     private let shadow = SCNNode()
     private lazy var chair = makeChair()
+    private lazy var props = PropBox(in: scene.rootNode)
 
     convenience init(_ character: CharacterMesh) { self.init(rig: CharacterRig(character)) }
 
@@ -92,11 +93,12 @@ final class StageScene {
     }
 
     /// `height` is how far above the floor the dancer's feet are, in metres.
-    func update(_ pose: Pose, expression: Expression, squash: Float, height: Float, dt: Float, chair amount: Float = 0, facing: Float = 0, travel: V3 = .zero) {
+    func update(_ pose: Pose, expression: Expression, squash: Float, height: Float, dt: Float, chair amount: Float = 0, prop: Prop? = nil, facing: Float = 0, travel: V3 = .zero) {
         rig.travel = travel
         place(chair: amount, facing: facing)
         rig.apply(pose, expression: expression, squash: squash, dt: dt)
         let s = rig.solved
+        props.place(prop, solved: s, size: rig.skeleton.hipHeight / Skeleton.referenceHipHeight, facing: facing)
         let points = [s[.hips], s[.footL], s[.footR], s[.head]]
         let low = points.filter { $0.y < 0.55 }
         let xs = (low.isEmpty ? points : low).map(\.x), zs = (low.isEmpty ? points : low).map(\.z)

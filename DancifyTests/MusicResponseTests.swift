@@ -113,8 +113,10 @@ private func song(bpm: Double, rate: Double) -> [Float] {
             ("six-eight, busier", .persian, [1, 0, 0, 0, 0, 1], [g, 0.8, 1, 1, 0.8, 0.5], 3),
             ("rock", .general, [1, 0, 0, 0, 1, 1, 0, 0], [g, g, 1, g, g, g, 1, g], 2),
             ("house", .general, [1, 0, 1, 0, 1, 0, 1, 0], [0, 1, 0.5, 1, 0, 1, 0.5, 1], 2),
-            ("shuffle", .general, [1, 0, 0, 0, 0, 0], [0.4, 0, 0.4, 1, 0, 0.4], 3),
-            ("reggaeton", .general, [1, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0, 1, 0], 4),
+            ("shuffle", .swing, [1, 0, 0, 0, 0, 0], [0.4, 0, 0.4, 1, 0, 0.4], 3),
+            ("reggaeton", .latin, [1, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0, 1, 0], 4),
+            ("four to the floor", .general, [1, 0, 1, 0, 1, 0, 1, 0], [0, 0, 1, 0, 0, 0, 1, 0], 2),
+            ("sixteenth hats", .general, [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0], [0.4, g, 0.4, g, 1, g, 0.4, g, 0.4, g, 0.4, g, 1, g, 0.4, g], 4),
         ]
         for (name, style, dum, tek, perBeat) in songs {
             var tracker = BeatTracker(sampleRate: 44100)
@@ -130,7 +132,7 @@ private func song(bpm: Double, rate: Double) -> [Float] {
                 for i in 0..<40 {
                     let feel = MusicFeel(intensity: intensity, punch: 0.6, style: style)
                     _ = c.pose(beat: Double(i * 8), cue: Cue(index: i, start: Double(i * 8), bpm: 116, feel: feel), feel: feel, inSync: false)
-                    if c.move.character.style == style { own += 1 }
+                    if style.moves.contains(c.move) { own += 1 }
                 }
                 #expect(own >= 24, "\(style) at \(intensity): \(own) of 40")
             }
@@ -171,8 +173,9 @@ private func song(bpm: Double, rate: Double) -> [Float] {
     }
 
     /// Full performances, transitions and all: no jumps, no floating, no skating.
-    @Test(arguments: [UInt64(1), 2, 3, 4, 5, 6])
-    func dancingIsSmoothAndGrounded(seed: UInt64) {
+    @Test(arguments: [(UInt64(1), MusicStyle.general), (2, .general), (3, .general), (4, .general), (5, .general), (6, .general)]
+          + MusicStyle.allCases.filter { $0 != .general }.map { (7, $0) })
+    func dancingIsSmoothAndGrounded(seed: UInt64, style: MusicStyle) {
         let skeleton = Skeleton(p: Proportions()), dt: Float = 1 / 60, bpm = 120.0
         var sim = BodySim(skeleton: skeleton, signature: .groove, camera: StageCamera(side: 420), position: .zero, seed: seed)
         var world = BodySim.Surroundings(), clock = PhraseClock(), last: SolvedPose?, lastSpeed: [V3]?
@@ -180,7 +183,7 @@ private func song(bpm: Double, rate: Double) -> [Float] {
         var skating: Float = 0, planted: Float = 0, worst: (Float, String) = (0, ""), fastest: (Float, String) = (0, "")
         for f in 0..<(60 * 90) {
             world.beat = Double(f) / 60 * bpm / 60
-            world.feel = MusicFeel(intensity: 0.55 + 0.45 * sin(Float(f) / 400), punch: 0.6, kick: exp(-Float(world.beat.truncatingRemainder(dividingBy: 1)) * 4))
+            world.feel = MusicFeel(intensity: 0.55 + 0.45 * sin(Float(f) / 400), punch: 0.6, kick: exp(-Float(world.beat.truncatingRemainder(dividingBy: 1)) * 4), style: style)
             world.bpm = bpm
             clock.advance(beat: world.beat, bpm: bpm, feel: world.feel)
             world.cue = clock.cue
@@ -196,7 +199,7 @@ private func song(bpm: Double, rate: Double) -> [Float] {
                     }
                 }
                 lastSpeed = speed
-                let isGliding = [.moonwalk, .spin, .salsaTurn, .popTurn, .twist, .shuffle, .runningMan].contains(sim.move)
+                let isGliding = [.moonwalk, .spin, .salsaTurn, .popTurn, .twist, .shuffle, .runningMan, .merengue, .azonto, .suzieQ, .shortyGeorge, .chakkar, .footwork, .backspin, .handFreeze].contains(sim.move)
                 if !isGliding {
                     for foot in [Joint.footL, .footR] where s[foot].y < 0.09 && last[foot].y < 0.09 {
                         planted += dt
@@ -210,6 +213,23 @@ private func song(bpm: Double, rate: Double) -> [Float] {
         // The robot's snap and the running man's stamp are the sharpest, at about 360.
         #expect(worst.0 < 400, "\(worst) m/s²")
         #expect(skating / max(planted, 1) < 0.05, "planted feet drift \(skating / planted * 100) cm/s")
+    }
+
+    /// Each move by itself, over and over: nothing flips, and nobody's head goes through the floor.
+    @Test(arguments: Move.allCases)
+    func everyMoveIsSmooth(move: Move) {
+        let skeleton = Skeleton(p: Proportions()), dt: Float = 1 / 60
+        var last: SolvedPose?, fastest: (Float, String) = (0, ""), lowest: Float = 9
+        for f in 0..<(60 * 32) {
+            let beat = Double(f) / 30, s = skeleton.solve(move.pose(beat: beat, energy: 1))
+            lowest = min(lowest, s[.head].y)
+            if let last {
+                for j in Joint.allCases where distance(s[j], last[j]) / dt > fastest.0 { fastest = (distance(s[j], last[j]) / dt, "\(j) at beat \(beat)") }
+            }
+            last = s
+        }
+        #expect(fastest.0 < 9, "\(fastest) m/s")
+        #expect(lowest > 0.15)
     }
 
     @Test func turningADancer() {

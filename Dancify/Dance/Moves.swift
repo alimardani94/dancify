@@ -8,6 +8,20 @@ enum Move: String, CaseIterable, Sendable {
     case slowSway, hipSway, snapStep, shimmy, salsa, salsaTurn, popTurn, moonwalk, shuffle, vogue
     case serpentArms, hipAccents, dabke          // Arabic
     case persianArms, babaKaram, bandari         // Persian
+    case bachata, merengue, chaCha               // Latin
+    case toprock, dougie                         // Hip-hop
+    case armRoll, monkey                         // Retro
+    case thumka, lightBulb, bhangra              // Bollywood
+    case braceo, palmas, zapateado               // Flamenco
+    case azonto, gwaraGwara, zanku               // Afrobeats
+    case heartHands, pointAndSweep               // K-pop
+    case cabbagePatch, harlemShake               // more hip-hop
+    case cumbia, samba                           // more Latin
+    case footwork, backspin, handFreeze          // Breaking
+    case popHits, lock, krump                    // Popping, locking and krump
+    case lindy, suzieQ, shortyGeorge             // Swing
+    case hopak, irishStep, sirtaki               // Folk
+    case aramandi, tribhanga, chakkar            // Classical Indian
 
     /// "salsaTurn" → "Salsa Turn"
     var title: String { rawValue.reduce(into: "") { $0 += $1.isUppercase ? " \($1)" : $0.isEmpty ? $1.uppercased() : String($1) } }
@@ -46,6 +60,43 @@ enum Move: String, CaseIterable, Sendable {
         case .persianArms: return Self.persianArms(b, e)
         case .babaKaram: return Self.babaKaram(b, e)
         case .bandari: return Self.bandari(b, e)
+        case .bachata: return Self.bachata(b, e)
+        case .merengue: return Self.merengue(b, e)
+        case .chaCha: return Self.chaCha(b, e)
+        case .toprock: return Self.toprock(b, e)
+        case .dougie: return Self.dougie(b, e)
+        case .armRoll: return Self.armRoll(b, e)
+        case .monkey: return Self.monkey(b, e)
+        case .thumka: return Self.thumka(b, e)
+        case .lightBulb: return Self.lightBulb(b, e)
+        case .bhangra: return Self.bhangra(b, e)
+        case .braceo: return Self.braceo(b, e)
+        case .palmas: return Self.palmas(b, e)
+        case .zapateado: return Self.zapateado(b, e)
+        case .azonto: return Self.azonto(b, e)
+        case .gwaraGwara: return Self.gwaraGwara(b, e)
+        case .zanku: return Self.zanku(b, e)
+        case .heartHands: return Self.heartHands(b, e)
+        case .pointAndSweep: return Self.pointAndSweep(b, e)
+        case .cabbagePatch: return Self.cabbagePatch(b, e)
+        case .harlemShake: return Self.harlemShake(b, e)
+        case .cumbia: return Self.cumbia(b, e)
+        case .samba: return Self.samba(b, e)
+        case .footwork: return Self.footwork(b, e)
+        case .backspin: return Self.backspin(b, e)
+        case .handFreeze: return Self.handFreeze(b, e)
+        case .popHits: return Self.popHits(b, e)
+        case .lock: return Self.lock(b, e)
+        case .krump: return Self.krump(b, e)
+        case .lindy: return Self.lindy(b, e)
+        case .suzieQ: return Self.suzieQ(b, e)
+        case .shortyGeorge: return Self.shortyGeorge(b, e)
+        case .hopak: return Self.hopak(b, e)
+        case .irishStep: return Self.irishStep(b, e)
+        case .sirtaki: return Self.sirtaki(b, e)
+        case .aramandi: return Self.aramandi(b, e)
+        case .tribhanga: return Self.tribhanga(b, e)
+        case .chakkar: return Self.chakkar(b, e)
         }
     }
 
@@ -53,11 +104,11 @@ enum Move: String, CaseIterable, Sendable {
 
     private static func frac(_ x: Float) -> Float { x - x.rounded(.down) }
     /// 1 on every beat, 0 half-way between.
-    private static func hit(_ b: Float) -> Float { 0.5 + 0.5 * cos(2 * .pi * b) }
+    static func hit(_ b: Float) -> Float { 0.5 + 0.5 * cos(2 * .pi * b) }
     /// +1 on even beats, -1 on odd beats. Higher `snap` holds the ends longer.
-    private static func swing(_ b: Float, snap: Float = 1.2) -> Float { tanh(snap * cos(.pi * b)) / tanh(snap) }
+    static func swing(_ b: Float, snap: Float = 1.2) -> Float { tanh(snap * cos(.pi * b)) / tanh(snap) }
     private static func wave(_ b: Float, period: Float) -> Float { sin(2 * .pi * b / period) }
-    private static func foot(_ x: Float, _ lift: Float = 0, _ z: Float = 0, yaw: Float = 0, pitch: Float = 0) -> FootTarget {
+    static func foot(_ x: Float, _ lift: Float = 0, _ z: Float = 0, yaw: Float = 0, pitch: Float = 0) -> FootTarget {
         FootTarget(position: V3(x, Skeleton.ankleHeight + lift, z), rotation: .turn(pitch: pitch, yaw: yaw))
     }
 
@@ -222,7 +273,7 @@ enum Move: String, CaseIterable, Sendable {
         return [
             make(0, forward, down, head: 0),
             make(28, forward, forward, head: 30),
-            make(28, down, forward, head: -25),
+            make(8, angledDown, forward, head: -25),
             make(-28, angledUp, angledDown, head: -30),
             make(0, angledUp, angledUp, head: 0, x: 0.04),
             make(0, angledDown, angledUp, head: 28, x: -0.04),
@@ -235,12 +286,12 @@ enum Move: String, CaseIterable, Sendable {
         let i = Int((b * 1).rounded(.down)), t = frac(b)
         let poses = robotPoses
         // Snap to the next pose with a small mechanical overshoot, then freeze.
-        let u = min(t / 0.20, 1)
-        let settle = t < 0.42 ? 0.07 * sin((t - 0.20) / 0.22 * 2 * .pi) * (t > 0.20 ? 1 : 0) : 0
+        let u = min(t / 0.28, 1)
+        let settle = t < 0.50 ? 0.07 * sin((t - 0.28) / 0.22 * 2 * .pi) * (t > 0.28 ? 1 : 0) : 0
         var p = poses[(i + poses.count - 1) % poses.count].mixed(poses[i % poses.count], min(1, smooth(u)))
         p.chest = p.chest * .turn(pitch: settle * 40)
         p.head = p.head * .turn(pitch: settle * 60)
-        p.hipsPosition.y -= 0.018 * max(0, 1 - t / 0.2)
+        p.hipsPosition.y -= 0.018 * max(0, 1 - t / 0.28)
         return p
     }
 
@@ -374,7 +425,7 @@ enum Move: String, CaseIterable, Sendable {
 
     /// Where the head looks during a full turn: it stays on the audience as long as it can,
     /// then whips round ahead of the body.
-    private static func spotting(_ angle: Float) -> Float {
+    static func spotting(_ angle: Float) -> Float {
         let u = frac(angle / 360)
         let hold = 62 * smooth(u / 0.30), whip = 124 * smooth((u - 0.38) / 0.24), home = 62 * smooth((u - 0.70) / 0.30)
         return -hold + whip - home
@@ -656,8 +707,8 @@ enum Move: String, CaseIterable, Sendable {
         p.spine = .turn(pitch: 11 * lean, roll: -4 * s)
         p.chest = .turn(pitch: 3 * lean, yaw: 8 * shake * e, roll: 2.5 * shake)
         p.head = .turn(pitch: -12 * lean, yaw: -6 * shake * e, roll: 7 * s)
-        p.footL = foot(0.12 + 0.03 * s, 0.040 * max(0, -s), 0.03 * lean, yaw: 14, pitch: 18 * max(0, -s))
-        p.footR = foot(-0.12 + 0.03 * s, 0.040 * max(0, s), 0.03 * lean, yaw: -14, pitch: 18 * max(0, s))
+        p.footL = foot(0.12 + 0.03 * min(0, s), 0.040 * max(0, -s), 0.03 * lean, yaw: 14, pitch: 18 * max(0, -s))
+        p.footR = foot(-0.12 + 0.03 * max(0, s), 0.040 * max(0, s), 0.03 * lean, yaw: -14, pitch: 18 * max(0, s))
         p.armL = ArmTarget(0.48, 0.10 + 0.05 * shake + 0.16 * lean, 0.48, elbow: V3(0.9, -0.6, -0.2), wrist: .turn(roll: 24 * shake))
         p.armR = ArmTarget(0.48, 0.10 - 0.05 * shake + 0.16 * lean, 0.48, elbow: V3(0.9, -0.6, -0.2), wrist: .turn(roll: 24 * shake))
         return p

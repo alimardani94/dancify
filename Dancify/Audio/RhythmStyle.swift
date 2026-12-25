@@ -1,7 +1,56 @@
 import Foundation
 
-/// The family of dances a piece of music asks for.
-enum MusicStyle: String, CaseIterable, Sendable { case general, arabic, persian }
+/// A family of dances. Those in the first line can be told from the rhythm; the others are for the user to pick.
+enum MusicStyle: String, CaseIterable, Sendable {
+    case general, arabic, persian, latin, swing
+    case hipHop, breaking, popping, retro, kPop, afrobeats, flamenco, bollywood, indian, folk
+
+    var title: String {
+        switch self {
+        case .general: "Pop and Club"
+        case .arabic: "Arabic"
+        case .persian: "Persian"
+        case .latin: "Latin and Rhythm"
+        case .swing: "Swing and Lindy Hop"
+        case .breaking: "Breakdancing"
+        case .popping: "Popping, Locking and Krump"
+        case .indian: "Classical Indian"
+        case .folk: "Folk and Cultural"
+        case .hipHop: "Hip-Hop"
+        case .retro: "Retro"
+        case .bollywood: "Bollywood"
+        case .flamenco: "Flamenco"
+        case .afrobeats: "Afrobeats"
+        case .kPop: "K-Pop"
+        }
+    }
+
+    /// The dances that belong to it. Pop and Club takes whatever isn't tied to one tradition.
+    var moves: [Move] {
+        switch self {
+        case .latin: [.salsa, .salsaTurn, .hipSway, .bachata, .merengue, .chaCha, .cumbia, .samba]
+        case .swing: [.lindy, .suzieQ, .shortyGeorge, .charleston, .twist]
+        case .breaking: [.toprock, .footwork, .backspin, .handFreeze, .snapStep, .groove]
+        case .popping: [.popHits, .lock, .krump, .robot, .popTurn, .moonwalk, .bodyWave]
+        case .indian: [.aramandi, .tribhanga, .chakkar, .thumka]
+        case .folk: [.hopak, .irishStep, .sirtaki, .dabke, .bhangra]
+        case .hipHop: [.groove, .snapStep, .robot, .moonwalk, .popTurn, .bodyWave, .raiseRoof, .runningMan, .toprock, .dougie, .cabbagePatch, .harlemShake]
+        case .retro: [.disco, .twist, .charleston, .spin, .stepClap, .armRoll, .monkey]
+        case .kPop: [.vogue, .snapStep, .popTurn, .bodyWave, .handsUp, .heartHands, .pointAndSweep]
+        case .general, .arabic, .persian, .bollywood, .flamenco, .afrobeats: Move.allCases.filter { $0.character.style == self }
+        }
+    }
+
+    /// Fits in now and then, for variety.
+    var neighbours: [Move] {
+        switch self {
+        case .general: []
+        case .arabic, .persian, .latin, .bollywood: [.shimmy, .hipSway, .slowSway]
+        case .flamenco, .indian, .folk: [.slowSway]
+        case .hipHop, .breaking, .popping, .retro, .swing, .afrobeats, .kPop: [.groove, .slowSway]
+        }
+    }
+}
 
 /// Tells dance traditions apart by the pattern of deep and bright drum strokes, folded over the beat.
 /// It knows nothing about melody or language, so it can be fooled by music that borrows a rhythm.
@@ -16,6 +65,8 @@ struct RhythmStyle: Sendable {
         Pattern(dum: [1, 1, 0, 0, 1, 0, 0, 0], tek: [0, 0, 0, 1, 0, 0, 1, 0]),       // baladi
         Pattern(dum: [1, 0, 0, 1, 1, 0, 0, 0], tek: [0, 1, 0, 0, 0, 0, 1, 0]),       // saidi
     ]
+    /// Dembow, the engine of reggaeton.
+    private static let latin = [Pattern(dum: [1, 0, 0, 0, 1, 0, 0, 0], tek: [0, 0, 0, 1, 0, 0, 1, 0])]
     private static let others = [
         Pattern(dum: [1, 0, 0, 0, 1, 0, 0, 0], tek: [0, 0, 1, 0, 0, 0, 1, 0]),       // rock and pop
         Pattern(dum: [1, 0, 0, 1, 1, 0, 0, 0], tek: [0, 0, 1, 0, 0, 0, 1, 0]),
@@ -23,7 +74,6 @@ struct RhythmStyle: Sendable {
         Pattern(dum: [1, 0, 1, 0, 1, 0, 1, 0], tek: [0, 1, 0, 1, 0, 1, 0, 1]),       // house
         Pattern(dum: [1, 0, 1, 0, 1, 0, 1, 0], tek: [0, 0, 1, 0, 0, 0, 1, 0]),
         Pattern(dum: [1, 0, 0, 0, 1, 0, 0, 0], tek: [1, 1, 1, 1, 1, 1, 1, 1]),
-        Pattern(dum: [1, 0, 0, 0, 1, 0, 0, 0], tek: [0, 0, 0, 1, 0, 0, 1, 0]),       // reggaeton
         Pattern(dum: [1, 0, 1, 0, 1, 0, 1, 0], tek: [0, 0, 0, 1, 0, 0, 0, 1]),
     ]
 
@@ -35,8 +85,10 @@ struct RhythmStyle: Sendable {
         let isThreefold = Self.isThreefold(l, h, period, offset) && Self.goesInSixes(l, h, unit: period / 3)
             // The beat tracker sometimes counts six-eight in twos.
             || Self.hasOffbeats(l, h, period, offset) && Self.goesInSixes(l, h, unit: period / 2)
-        let isArabic = !isThreefold && [1.0, 0.5, 2].contains { Self.isArabic(l, h, period * $0, offset) }
-        for (kind, heard) in [(MusicStyle.persian, isThreefold), (.arabic, isArabic)] {
+        let isSwung = !isThreefold && Self.isSwung(l, h, period, offset)
+        func fits(_ mine: [Pattern], _ rest: [Pattern]) -> Bool { !isThreefold && !isSwung && [1.0, 0.5, 2].contains { Self.fits(mine, rest, l, h, period * $0, offset) } }
+        let isArabic = fits(Self.arabic, Self.others + Self.latin), isLatin = !isArabic && fits(Self.latin, Self.others + Self.arabic)
+        for (kind, heard) in [(MusicStyle.persian, isThreefold), (.arabic, isArabic), (.latin, isLatin), (.swing, isSwung)] {
             evidence[kind, default: 0] += ((heard ? 1 : 0) - evidence[kind, default: 0]) * 0.09
         }
         let strongest = evidence.max { $0.value < $1.value }!
@@ -53,6 +105,16 @@ struct RhythmStyle: Sendable {
         let first = near(8), second = near(16), thirds = first + second, evens = near(6) / 2 + near(12) + near(18) / 2
         // A shuffle only plays the second of the two.
         return thirds > 2.2 * evens && min(first, second) > 0.3 * max(first, second) && thirds > 0.3 * near(0)
+    }
+
+    /// Long-short, long-short: every beat falls into three, but only the last of the in-between strokes is played.
+    private static func isSwung(_ low: [Float], _ high: [Float], _ period: Double, _ offset: Double) -> Bool {
+        let bins = 24
+        let both = zip(fold(low, cycle: period, offset: offset, bins: bins), fold(high, cycle: period, offset: offset, bins: bins)).map { $0 + $1 }
+        func near(_ k: Int) -> Float { both[(k + bins - 1) % bins] + both[k % bins] + both[(k + 1) % bins] }
+        let first = near(8), second = near(16), half = near(12), sixteenths = near(6)
+        // The late stroke has to be there, and clearly later than an ordinary offbeat.
+        return second > 0.12 * near(0) && second > 2.2 * half && second > 3 * first && second > 2.2 * sixteenths
     }
 
     /// Repeats after six strokes, and not after four or eight as nearly everything else does.
@@ -82,7 +144,8 @@ struct RhythmStyle: Sendable {
         }.max()!
     }
 
-    private static func isArabic(_ low: [Float], _ high: [Float], _ period: Double, _ offset: Double) -> Bool {
+    /// Whether the drums fit one of the patterns in `mine`, and clearly better than any in `rest`.
+    private static func fits(_ patterns: [Pattern], _ rest: [Pattern], _ low: [Float], _ high: [Float], _ period: Double, _ offset: Double) -> Bool {
         let l = fold(low, cycle: period * 4, offset: offset, bins: 32), h = fold(high, cycle: period * 4, offset: offset, bins: 32)
         // Eighths, each gathered from just around where it should fall.
         func eighths(_ v: [Float]) -> [Float] { (0..<8).map { v[($0 * 4 + 31) % 32] * 0.7 + v[$0 * 4] + v[$0 * 4 + 1] * 0.7 } }
@@ -92,8 +155,8 @@ struct RhythmStyle: Sendable {
         func best(_ patterns: [Pattern]) -> Float {
             patterns.flatMap { p in (0..<8).map { r in match(dums, p.dum, r) + match(teks, p.tek, r) } }.max()!
         }
-        let mine = best(arabic)
-        return mine > 1.15 && mine > best(others) + 0.10
+        let mine = best(patterns)
+        return mine > 1.15 && mine > best(rest) + 0.10
             && alike(low, lag: period * 4) + alike(high, lag: period * 4) > alike(low, lag: period * 3) + alike(high, lag: period * 3)
     }
 

@@ -10,7 +10,7 @@ struct PlayGuide: View {
         ("cursorarrow.click.2", "Click or double-click", "Click to poke them, double-click for a high five."),
         ("hand.wave", "Wave or stroke", "Move the pointer from side to side near them, or stroke their head."),
         ("arrow.triangle.2.circlepath", "Scroll", "Scroll on a dancer to turn them round."),
-        ("contextualmenu.and.cursorarrow", "Right-click", "Ask for a move, a bow, a seat or a fight."),
+        ("contextualmenu.and.cursorarrow", "Right-click", "Ask for a move, a nap, a fight or a blown kiss."),
         ("eye.slash", "Press ⌃⌥D", "Hides or shows everyone, from any app."),
         ("menubar.arrow.up.rectangle", "Find Dancify in the menu bar", "It has no Dock icon. Close this window and the dancers stay."),
     ]

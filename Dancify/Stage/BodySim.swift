@@ -28,10 +28,12 @@ struct BodySim: Sendable {
         var maxX = 1440.0
         /// Off: dancers stay wherever they are put.
         var gravity = true
+        /// Files and folders that can be climbed. One that goes away drops whoever stands on it.
+        var perches: [Perch] = []
     }
 
     /// Something to do while there is no music.
-    enum Errand: Equatable, Sendable { case walk(to: Double), pastime(Pastime) }
+    enum Errand: Equatable, Sendable { case walk(to: Double), pastime(Pastime), climb(Perch) }
 
     static let gravity = 2600.0
     /// Hitting the floor faster than this (pt/s) knocks a dancer over.
@@ -56,6 +58,19 @@ struct BodySim: Sendable {
     private var comfort: Float = 0
     /// 0…1, how far a chair has been pulled up behind the dancer.
     private(set) var chair: Float = 0
+    /// What they are holding.
+    private(set) var prop: Prop?
+    /// The icon they are standing or sitting on.
+    private(set) var perch: Perch?
+    /// Metres sunk below the edge of it while sitting there.
+    private var drop: Float = 0
+    /// Off the floor on the way up. Counts seconds, then metres climbed.
+    private var ascent: Ascent?
+    private struct Ascent { var from: Double, leap: Double, time: Float = 0, climbed: Float = 0 }
+    /// Where they stood before climbing.
+    private var below: Double?
+    /// Asked for on top of an icon, to be done down below.
+    private var pending: Pastime?
     private var reaction: Reaction?
     /// Where the pointer is while it is close by, for a glance in its direction.
     var pointer: SIMD2<Double>?
@@ -121,6 +136,7 @@ struct BodySim: Sendable {
         let middle = screenPoint(skeleton.solve(pose)[.chest]).x, mine = cos(facing * .pi / 180) >= 0 ? 1.0 : -1.0
         reaction = Reaction(joint: joint, side: (point.x - middle) * mine >= 0 ? 1 : -1)
         if case .pastime(.sit) = errand { return }
+        if ascent != nil { return }
         stopErrand()
     }
 
@@ -156,17 +172,22 @@ struct BodySim: Sendable {
     var isFree: Bool { isStanding && danceAmount < 0.05 }
     var isStanding: Bool { state == .grounded && errand == nil }
     var isFighting: Bool { if case .pastime(.fight) = errand { true } else { false } }
+    /// In the middle of something that takes two.
+    var isWithPartner: Bool { if case let .pastime(p) = errand { p.side != nil } else { false } }
+    var isPerched: Bool { perch != nil }
+    var isClimbing: Bool { ascent != nil }
 
     mutating func begin(_ next: Errand, asked: Bool = false) {
-        guard state == .grounded else { return }
+        guard state == .grounded, ascent == nil else { return }
+        if perch != nil {
+            // Down first; whoever wants them somewhere asks again.
+            switch next { case .walk, .climb: hopDown(); return; case .pastime: break }
+        }
         isAsked = asked
         if case .walk = next { home = home ?? position.x }
+        if case .climb = next { below = home ?? position.x }
         attention = nil
-        switch next {
-        case let .pastime(.fight(side, _)): attention = side == 0 ? 72 : -72
-        case .pastime(.highFive), .pastime(.wave), .pastime(.bow): attention = 0       // to the viewer
-        default: break
-        }
+        if case let .pastime(pastime) = next { attention = pastime.facing(0) }
         errand = next
         errandClock = 0
         reblend(0.45)
@@ -177,7 +198,20 @@ struct BodySim: Sendable {
         guard state == .grounded else { return }
         if case let .perform(move) = pastime, isDancing { stopErrand(); choreographer.perform(move); return }
         reaction = nil
+        if perch != nil, !Pastime.onPerch.contains(pastime) {
+            if pastime == .sit { begin(.pastime(.dangle), asked: true); return }
+            if [.nap, .pushUps, .starJumps, .meditate].contains(pastime) { hopDown(); pending = pastime; return }
+        }
         begin(.pastime(pastime), asked: true)
+    }
+
+    /// Jumps off the icon and lands on both feet, however far down that is.
+    mutating func hopDown() {
+        guard perch != nil, state == .grounded else { return }
+        velocity = SIMD2(0, 520)
+        fallTime = 1
+        rollAtRelease = 0
+        enter(.falling(crash: false), blend: 0.16)
     }
 
     /// Walks to a new place and stays there.
@@ -202,7 +236,7 @@ struct BodySim: Sendable {
     }
 
     mutating func stopErrand() {
-        guard errand != nil || attention != nil else { return }
+        guard ascent == nil, errand != nil || attention != nil else { return }
         errand = nil
         isAsked = false
         attention = nil
@@ -234,17 +268,32 @@ struct BodySim: Sendable {
             if errand == nil, abs(facingGoal - facing) > 180 { facing += 360 * ((facingGoal - facing) / 360).rounded() }
             facing += (facingGoal - facing) * (1 - exp(-dt * 9))
         }
-        let floor = world.gravity ? world.floorY : (restingY ?? world.floorY)
+        if let p = perch, !world.perches.contains(where: { $0.isSame(as: p) }) || !world.gravity { perch = nil }
+        let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
+        let floor = perch.map { $0.y - Double(drop) * size } ?? (world.gravity ? world.floorY : (restingY ?? world.floorY))
 
         var target: Pose
         switch state {
         case .grounded:
-            settleOntoFloor(floor, world)
+            target = pose
+            if ascent == nil { settleOntoFloor(floor, world) }
+            guard state == .grounded else { break }
             if world.isDancing, !isAsked { stopErrand() }
-            var chairWanted: Float = 0
-            danceAmount += ((world.isDancing && !isAsked ? 1 : 0) - danceAmount) * min(1, dt * 5)
+            if world.isDancing, let perch, !perch.canStand { hopDown(); break }
+            // Back to where they were before they went climbing.
+            if let spot = below, perch == nil, errand == nil { below = nil; if pending == nil { home = spot; goHome() } }
+            if let next = pending, perch == nil { pending = nil; begin(.pastime(next), asked: true) }
+            var chairWanted: Float = 0, held: Prop?, sunk: Float = 0
+            danceAmount += ((world.isDancing && !isAsked && ascent == nil ? 1 : 0) - danceAmount) * min(1, dt * 5)
             target = idle()
-            if let errand { target = run(errand, dt, &chairWanted) }
+            if let errand { target = run(errand, dt, world, &chairWanted, &held, &sunk) }
+            // Whatever was in hand is put away quickly when something comes up.
+            if let held { prop = held } else if prop != nil {
+                prop!.amount -= dt * 5
+                prop!.clock += dt
+                if prop!.amount < 0.03 { prop = nil }
+            }
+            if perch != nil, sunk > 0 || errand != nil { drop = sunk } else { drop *= exp(-dt * 12) }
             chair += (chairWanted - chair) * (1 - exp(-dt * 14))
             if danceAmount > 0.01 {
                 let moving = dance(world, dt)
@@ -253,7 +302,7 @@ struct BodySim: Sendable {
             }
             shuffleRound(&target)
             look(&target, dt)
-            comfort += ((isStroked && !isFighting ? 1 : 0) - comfort) * (1 - exp(-dt * 4))
+            comfort += ((isStroked && !isWithPartner && ascent == nil ? 1 : 0) - comfort) * (1 - exp(-dt * 4))
             if comfort > 0.01 {
                 // Leans into the hand, and sways a little.
                 let side: Float = (pointer.map { $0.x - screenPoint(V3(0, 1.5, 0)).x } ?? 0) >= 0 ? 1 : -1, purr = sin(life * 2.6)
@@ -297,14 +346,14 @@ struct BodySim: Sendable {
 
         let t = smooth(blendTime / blendLength)
         pose = t < 1 ? blendFrom.mixed(target, t) : target
-        height = Float((position.y - floor) / camera.pointsPerMetre)
+        height = Float((position.y - floor) / camera.pointsPerMetre) + drop
 
         // Impacts squash the body like a spring.
         squashSpeed += (-squash * 420 - squashSpeed * 22) * dt
         squash = min(max(squash + squashSpeed * dt, -0.12), 0.32)
 
         if case let .held(joint) = state { followCursor(joint, dt) }
-        if state != .grounded { chair *= exp(-dt * 14) }
+        if state != .grounded { chair *= exp(-dt * 14); prop = nil; drop = 0 }
     }
 
     private mutating func enter(_ next: State, blend: Float) {
@@ -324,6 +373,12 @@ struct BodySim: Sendable {
         pace = 0
         comfort = 0
         if next != .grounded { home = nil }
+        ascent = nil
+        switch next {
+        case .held: perch = nil; pending = nil; below = nil
+        case .falling: perch = nil
+        default: break
+        }
     }
 
     func screenPoint(_ p: V3) -> SIMD2<Double> { position + camera.project(p) - camera.floorPoint }
@@ -332,7 +387,9 @@ struct BodySim: Sendable {
 
     private mutating func settleOntoFloor(_ floor: Double, _ world: Surroundings) {
         keepOnScreen(world)
-        if position.y > floor + 6 {
+        if perch != nil {
+            position.y = floor
+        } else if position.y > floor + 6 {
             startFalling(world)         // the Dock hid, or the display changed
         } else {
             position.y = floor
@@ -352,37 +409,32 @@ struct BodySim: Sendable {
         return motion.apply(pose, feel: world.feel, isSnappy: choreographer.move.isSnappy, isRecorded: choreographer.dance != nil, dt)
     }
 
-    private mutating func run(_ job: Errand, _ dt: Float, _ chair: inout Float) -> Pose {
+    private mutating func run(_ job: Errand, _ dt: Float, _ world: Surroundings, _ chair: inout Float, _ held: inout Prop?, _ sunk: inout Float) -> Pose {
         errandClock += dt
         switch job {
-        case let .walk(to):
-            let left = to - position.x, direction: Double = left > 0 ? 1 : -1
-            attention = Float(90 * direction)
-            // Set off once mostly turned, and ease in and out.
-            let ready = abs(remainder(facing - Float(90 * direction), 360)) < 40
+        case let .climb(to):
+            if ascent != nil { return climb(to, dt, world) }
+            guard abs(to.x - position.x) < 1.5 else { return walk(to: to.x, dt) }
+            position.x = to.x
             let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
-            let goal: Float = ready ? min(1, Float(abs(left) / (0.30 * size)) + 0.12) : 0
-            pace += (goal - pace) * (1 - exp(-dt * 7))
-            let ahead = min(abs(left), Double(1.05 * pace * dt) * size)
-            position.x += ahead * direction
-            stride += Float(ahead / size) / (Pastime.stride * max(0.35, min(1, pace)))
-            expression = .neutral
-            if abs(left) < 1 {
-                errand = nil
-                isAsked = false
-                attention = nil
-                pace = 0
-                if let home, abs(home - position.x) < 2 { self.home = nil }
-                reblend(0.35)
-            }
-            return Pastime.walking(stride, amount: max(0.35, min(1, pace)) * smooth(pace * 4))
+            // What they can't reach from the floor they jump for.
+            ascent = Ascent(from: position.y, leap: max(0, min(to.base, to.y - 0.5 * size) - position.y - 1.35 * size))
+            attention = 180
+            reblend(0.3)
+            return climb(to, dt, world)
+        case let .walk(to): return walk(to: to, dt)
         case let .pastime(pastime):
             let frame = pastime.frame(errandClock)
             expression = frame.expression
             chair = frame.chair
-            if case let .fight(side, wins) = pastime {
-                let slid = Pastime.thrown(errandClock, wins: wins) - Pastime.thrown(errandClock - dt, wins: wins)
-                position.x += Double(slid * skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre * (side == 0 ? -1 : 1)
+            held = frame.prop
+            if perch != nil { sunk = frame.drop }
+            attention = pastime.facing(errandClock) ?? attention
+            if let side = pastime.side {
+                let moved = pastime.approach(errandClock) - pastime.approach(errandClock - dt)
+                position.x += Double(moved * skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre * (side == 0 ? 1 : -1)
+            }
+            if case let .fight(_, wins) = pastime {
                 func passed(_ t: Float) -> Bool { errandClock >= t && errandClock - dt < t }
                 for blow in Pastime.blows where blow.byWinner != wins && blow.lands && passed(blow.at) { squashSpeed = blow.force * 0.7 }
                 if passed(Pastime.knockdown(wins: wins).at + Pastime.flight) { squashSpeed = 5 }
@@ -397,6 +449,116 @@ struct BodySim: Sendable {
         }
     }
 
+    private mutating func walk(to: Double, _ dt: Float) -> Pose {
+        let left = to - position.x, direction: Double = left > 0 ? 1 : -1
+        attention = Float(90 * direction)
+        // Set off once mostly turned, and ease in and out.
+        let ready = abs(remainder(facing - Float(90 * direction), 360)) < 40
+        let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
+        let goal: Float = ready ? min(1, Float(abs(left) / (0.30 * size)) + 0.12) : 0
+        pace += (goal - pace) * (1 - exp(-dt * 7))
+        let ahead = min(abs(left), Double(1.05 * pace * dt) * size)
+        position.x += ahead * direction
+        stride += Float(ahead / size) / (Pastime.stride * max(0.35, min(1, pace)))
+        expression = .neutral
+        if abs(left) < 1 {
+            // Only the end of the trip if nothing comes after it.
+            if case .walk = errand { errand = nil; isAsked = false }
+            attention = nil
+            pace = 0
+            if let home, abs(home - position.x) < 2 { self.home = nil }
+            reblend(0.35)
+        }
+        return Pastime.walking(stride, amount: max(0.35, min(1, pace)) * smooth(pace * 4))
+    }
+
+    static let climbSpeed: Float = 0.95
+
+    /// Hand over hand up the column of icons, back to the viewer, and a knee over the edge at the top.
+    private mutating func climb(_ to: Perch, _ dt: Float, _ world: Surroundings) -> Pose {
+        guard var a = ascent else { return idle() }
+        guard world.gravity, world.perches.contains(where: { $0.isSame(as: to) }) else {
+            // It was moved or covered in the meantime.
+            ascent = nil
+            errand = nil
+            startFalling(world)
+            return pose
+        }
+        defer { if ascent != nil { ascent = a } }
+        a.time += dt
+        expression = .happy
+        let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
+        let wind: Float = 0.42, up = Float((2 * a.leap / Self.gravity).squareRoot()), start = a.leap > 1 ? wind + up : 0.15
+        var p = Pose()
+        if a.time < start {
+            // Winds up, and springs with both arms out for the lowest icon.
+            let deep = span(a.time, 0, wind), flying = min(max((a.time - wind) / max(up, 0.01), 0), 1), rise = a.leap > 1 ? smooth((a.time - wind + 0.08) / 0.16) : 0
+            position.y = a.from + a.leap * Double(1 - (1 - flying) * (1 - flying))
+            p.hipsPosition = V3(0, 0.81 - 0.26 * deep, -0.05 * deep)
+            p.hips = .turn(pitch: 16 * deep)
+            p.spine = .turn(pitch: 14 * deep)
+            p.head = .turn(pitch: -18)
+            p.armL = ArmTarget(0.35, -0.62, -0.30 * deep).mixed(ArmTarget(0.12, 0.94, 0.18, elbow: V3(1, 0, -0.2)), max(rise, a.leap > 1 ? 0 : smooth(a.time / 0.15)))
+            p.armR = p.armL
+            p.footL = FootTarget(position: V3(0.11, Skeleton.ankleHeight + 0.05 * rise, 0), rotation: .turn(pitch: 34 * rise, yaw: 10))
+            p.footR = FootTarget(position: V3(-0.11, Skeleton.ankleHeight + 0.12 * rise, 0), rotation: .turn(pitch: 34 * rise, yaw: -10))
+            return p
+        }
+        // Rung by rung rather than at one pace.
+        let phase = a.climbed / 0.74, left = Float((to.y - position.y) / size)
+        let pace = Self.climbSpeed * (0.72 + 0.28 * cos(4 * .pi * phase)) * smooth((a.time - start) / 0.25 + 0.15) * (0.45 + 0.55 * smooth(left / 0.6))
+        let step = min(max(left, 0), pace * dt)
+        a.climbed += step
+        position.y += Double(step) * size
+        /// Holds on while the body passes, then reaches up: 1 at the top of its travel, 0 at the bottom.
+        func grip(_ offset: Float) -> (at: Float, reaching: Float) {
+            var u = phase + offset
+            u -= u.rounded(.down)
+            return u < 0.5 ? (1 - 2 * u, 0) : (smooth(2 * u - 1), sin(.pi * (2 * u - 1)))
+        }
+        let l = grip(0), r = grip(0.5)
+        let sway = sin(2 * .pi * phase)
+        p.hipsPosition = V3(0.035 * sway, 0.80, 0.02)
+        p.hips = .turn(roll: 5 * sway)
+        p.spine = .turn(pitch: 5, roll: -5 * sway)
+        p.head = .turn(pitch: -22, yaw: 8 * sway)
+        p.armL = ArmTarget(0.10, 0.12 + 0.80 * l.at, 0.40 - 0.14 * l.reaching, elbow: V3(1, -0.7, -0.1))
+        p.armR = ArmTarget(0.10, 0.12 + 0.80 * r.at, 0.40 - 0.14 * r.reaching, elbow: V3(1, -0.7, -0.1))
+        // The leg on the other side comes up with each hand.
+        p.footL = FootTarget(position: V3(0.14, 0.10 + 0.37 * r.at, 0.20 - 0.10 * r.reaching), rotation: .turn(pitch: 24, yaw: 26))
+        p.footR = FootTarget(position: V3(-0.14, 0.10 + 0.37 * l.at, 0.20 - 0.10 * l.reaching), rotation: .turn(pitch: 24, yaw: -26))
+        // Over the top: feet on the edge, then straighten up.
+        let over = smooth(1 - left / 0.42)
+        if over > 0 {
+            var top = Pose()
+            top.hipsPosition = V3(0, 0.50 + 0.30 * smooth(1 - left / 0.16), -0.06)
+            top.hips = .turn(pitch: 26 * smooth(left / 0.2))
+            top.spine = .turn(pitch: 22 * smooth(left / 0.2))
+            top.head = .turn(pitch: -20 * smooth(left / 0.2))
+            top.armL = ArmTarget(0.30, -0.55, 0.45, elbow: V3(1, 0, -0.4))
+            top.armR = top.armL
+            top.footL = FootTarget(position: V3(0.12, Skeleton.ankleHeight + max(0, left), 0.03), rotation: .turn(yaw: 14))
+            top.footR = FootTarget(position: V3(-0.12, Skeleton.ankleHeight + max(0, left), 0.03), rotation: .turn(yaw: -14))
+            p = p.mixed(top, over)
+        }
+        if left < 0.004 {
+            position.y = to.y
+            ascent = nil
+            errand = nil
+            attention = nil
+            isAsked = false
+            perch = to
+            home = nil
+            drop = 0
+            reblend(0.4)
+            // Under a low ceiling there is only room to sit.
+            if !to.canStand { begin(.pastime(.dangle)) }
+        }
+        return p
+    }
+
+    private func span(_ t: Float, _ from: Float, _ to: Float) -> Float { smooth((t - from) / 0.24) - smooth((t - to + 0.08) / 0.16) }
+
     /// When music starts while out for a wander, dance back to the old spot.
     private mutating func returnHome(_ dt: Float) {
         guard let home else { return }
@@ -407,6 +569,7 @@ struct BodySim: Sendable {
     /// Small steps on the spot while being turned, instead of rotating like a statue.
     private func shuffleRound(_ p: inout Pose) {
         if case .walk = errand { return }
+        if ascent != nil || drop > 0.1 { return }
         let hurry = min(1, abs(attention.map { remainder($0 - facing, 360) } ?? facingGoal - facing) / 45) * (1 - chair)
         guard hurry > 0.02 else { return }
         let step = sin(life * 17)
@@ -572,7 +735,7 @@ struct BodySim: Sendable {
     }
 
     /// Body orientation when flat on the back, head to one side, turned a little to the viewer.
-    private static func flat(_ tip: Float) -> Quat {
+    static func flat(_ tip: Float) -> Quat {
         let a: Float = 0.75
         let up = V3(-tip, 0, 0), front = V3(0, cos(a), sin(a))
         return Quat(simd_float3x3(cross(up, front), up, front)).normalized

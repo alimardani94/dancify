@@ -69,9 +69,6 @@ extension CharacterSpec {
             id: "cast-elara", name: "Elara", tagline: "Red dress, long hair, no fear",
             look: .model(ImportedModel(id: "cast-elara", name: "Elara", file: "cast-elara.glb")), signature: .salsa),
         CharacterSpec(
-            id: "cast-nima", name: "Nima", tagline: "Rolled-up sleeves, smooth steps",
-            look: .model(ImportedModel(id: "cast-nima", name: "Nima", file: "cast-nima.glb")), signature: .groove),
-        CharacterSpec(
             id: "cast-officer", name: "Officer Reed", tagline: "Arresting moves",
             look: .model(ImportedModel(id: "cast-officer", name: "Officer Reed", file: "cast-officer.glb")), signature: .disco),
     ]

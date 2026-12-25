@@ -8,14 +8,47 @@ enum Pastime: Equatable, Sendable {
     case sit
     /// A real brawl, with knockdowns and a clear winner. `side` 0 stands on the left.
     case fight(side: Int, wins: Bool)
+    case phone, coffee, juggle, pushUps, starJumps, nap, meditate, knock
+    /// Sits on the edge of a desktop icon.
+    case dangle
+    case chat(side: Int, starts: Bool), scare(side: Int, sneaks: Bool), kiss(side: Int, starts: Bool)
     /// Things the viewer asks for.
     case highFive, wave, bow, perform(Move)
+
+    /// For menus.
+    var title: String {
+        switch self {
+        case .yawn: "Yawn"
+        case .stretch: "Stretch"
+        case .sit: "Sit Down"
+        case .phone: "Check the Phone"
+        case .coffee: "Drink Coffee"
+        case .juggle: "Juggle"
+        case .pushUps: "Push-Ups"
+        case .starJumps: "Star Jumps"
+        case .nap: "Take a Nap"
+        case .meditate: "Meditate"
+        case .knock: "Knock on the Screen"
+        case .dangle: "Sit on the Edge"
+        case .highFive: "High Five"
+        case .wave: "Wave"
+        case .bow: "Take a Bow"
+        case .fight: "Fight"
+        case .chat: "Chat"
+        case .scare: "Scare"
+        case .kiss: "Blow a Kiss"
+        case let .perform(move): move.title
+        }
+    }
 
     struct Frame: Sendable {
         var pose = Pose()
         var expression = Expression.neutral
         /// 0…1, how far the chair has been pulled up.
         var chair: Float = 0
+        var prop: Prop?
+        /// Metres the whole body has sunk below what it stands on, to sit on the edge.
+        var drop: Float = 0
     }
 
     var length: Float {
@@ -28,6 +61,18 @@ enum Pastime: Equatable, Sendable {
         case .wave: 2.4
         case .bow: 3.0
         case .perform: 8.2
+        case .phone: 15
+        case .coffee: 12
+        case .juggle: 11
+        case .pushUps: 13
+        case .starJumps: 9
+        case .nap: 26
+        case .meditate: 19
+        case .knock: 6.8
+        case .dangle: 16
+        case .chat: 10.2
+        case .scare: 9
+        case .kiss: 8.6
         }
     }
 
@@ -41,18 +86,30 @@ enum Pastime: Equatable, Sendable {
         case .wave: Self.wave(t)
         case .bow: Self.bow(t)
         case let .perform(move): Self.perform(move, t, length)
+        case .phone: Self.phone(t, length)
+        case .coffee: Self.coffee(t, length)
+        case .juggle: Self.juggle(t, length)
+        case .pushUps: Self.pushUps(t, length)
+        case .starJumps: Self.starJumps(t, length)
+        case .nap: Self.nap(t, length)
+        case .meditate: Self.meditate(t, length)
+        case .knock: Self.knock(t)
+        case .dangle: Self.dangle(t, length)
+        case let .chat(_, starts): Self.chat(t, starts)
+        case let .scare(_, sneaks): Self.scare(t, sneaks)
+        case let .kiss(_, starts): Self.kiss(t, starts)
         }
     }
 
     /// Rises around `from`, falls around `to`.
-    private static func span(_ t: Float, _ from: Float, _ to: Float, ease: Float = 0.6) -> Float {
+    static func span(_ t: Float, _ from: Float, _ to: Float, ease: Float = 0.6) -> Float {
         smooth((t - from) / ease) - smooth((t - to) / ease)
     }
-    private static func foot(_ x: Float, _ lift: Float = 0, _ z: Float = 0, yaw: Float = 0, pitch: Float = 0) -> FootTarget {
+    static func foot(_ x: Float, _ lift: Float = 0, _ z: Float = 0, yaw: Float = 0, pitch: Float = 0) -> FootTarget {
         FootTarget(position: V3(x, Skeleton.ankleHeight + lift, z), rotation: .turn(pitch: pitch, yaw: yaw))
     }
 
-    private static func standing(_ t: Float) -> Pose {
+    static func standing(_ t: Float) -> Pose {
         var p = Pose()
         let sway = sin(t * 0.8), breath = sin(t * 1.9)
         p.hipsPosition = V3(0.022 * sway, 0.820 + 0.004 * breath, 0)
@@ -461,24 +518,38 @@ struct IdleDirector: Sendable {
         var isFree: Bool
         /// On their feet, dancing or not, without an errand.
         var isStanding: Bool
-        var isFighting: Bool
+        /// Fighting, chatting, or otherwise in a scene for two.
+        var isWithPartner: Bool
         /// On an errand given by this director.
         var isBusy: Bool
+        /// Up on a desktop icon.
+        var isPerched = false
+        /// Only room to sit up there.
+        var isCramped = false
+        /// Icons this one could climb.
+        var perches: [Perch] = []
     }
-    enum Order: Equatable, Sendable { case walk(to: Double), start(Pastime), goHome, stop }
+    enum Order: Equatable, Sendable { case walk(to: Double), start(Pastime), climb(Perch), hopDown, goHome, stop }
 
     /// `isAsked`: the viewer wanted this one, so it goes on even while music plays.
-    private struct Pair { var a: String, b: String, isFighting = false, isAsked = false }
+    private struct Pair { var a: String, b: String, kind: Pastime.Meeting, hasMet = false, isAsked = false }
 
     private var pair: Pair?
     private var wait: [String: Double] = [:]
-    private var last: [String: Pastime] = [:]
-    private var untilFight: Double
+    /// What each has yet to do before anything comes round again.
+    private var ahead: [String: [Pastime]] = [:]
+    private var meetings: [Pastime.Meeting] = []
+    /// Who is on which icon, or on the way there.
+    private var claims: [String: Perch] = [:]
+    /// How many things somebody will still do on top of an icon.
+    private var stay: [String: Int] = [:]
+    private var sinceClimb: [String: Int] = [:]
+    private var untilMeeting: Double
     private var random: SplitMix
 
     init(seed: UInt64) {
         random = SplitMix(state: seed)
-        untilFight = 4
+        untilMeeting = 4
     }
 
     /// Whether a fight the viewer asked for is under way.
@@ -488,50 +559,53 @@ struct IdleDirector: Sendable {
     mutating func reset() {
         if !hasRequest { pair = nil }
         wait = [:]
-        untilFight = 6
+        untilMeeting = 6
     }
 
     /// The viewer wants this one to fight: sends them and the nearest other dancer to meet in the middle.
-    mutating func fight(_ id: String, _ dancers: [Dancer]) -> [(id: String, order: Order)] {
+    mutating func fight(_ id: String, _ dancers: [Dancer]) -> [(id: String, order: Order)] { bring(id, .fight, dancers) }
+
+    /// The viewer wants this one to do something with the nearest other dancer.
+    mutating func bring(_ id: String, _ kind: Pastime.Meeting, _ dancers: [Dancer]) -> [(id: String, order: Order)] {
         guard pair == nil, let me = dancers.first(where: { $0.id == id }) else { return [] }
         let rivals = dancers.filter { $0.id != id && ($0.isStanding || $0.isBusy) && abs($0.position.y - me.position.y) < 4 }
         guard let rival = rivals.min(by: { abs($0.position.x - me.position.x) < abs($1.position.x - me.position.x) }) else { return [] }
         let (a, b) = me.position.x <= rival.position.x ? (me, rival) : (rival, me)
-        pair = Pair(a: a.id, b: b.id, isAsked: true)
-        return meet(a, b)
+        pair = Pair(a: a.id, b: b.id, kind: kind, isAsked: true)
+        return meet(a, b, kind)
     }
 
-    private func meet(_ a: Dancer, _ b: Dancer) -> [(String, Order)] {
-        let middle = (a.position.x + b.position.x) / 2, gap = 0.36 * (a.pointsPerMetre + b.pointsPerMetre) / 2
+    private func meet(_ a: Dancer, _ b: Dancer, _ kind: Pastime.Meeting) -> [(String, Order)] {
+        let middle = (a.position.x + b.position.x) / 2, gap = kind.gap * (a.pointsPerMetre + b.pointsPerMetre) / 2
         return [(a.id, .walk(to: middle - gap)), (b.id, .walk(to: middle + gap))]
     }
 
     /// `isIdle` is false while music plays; then only a fight that was asked for goes on.
     mutating func update(_ dt: Double, _ dancers: [Dancer], isIdle: Bool = true) -> [(id: String, order: Order)] {
         var orders: [(String, Order)] = []
-        untilFight -= dt
+        untilMeeting -= dt
         let byID = Dictionary(uniqueKeysWithValues: dancers.map { ($0.id, $0) })
 
         if let p = pair {
             let a = byID[p.a], b = byID[p.b]
             if let a, let b, a.isStanding || a.isBusy, b.isStanding || b.isBusy {
-                if p.isFighting, a.isFighting != b.isFighting {
+                if p.hasMet, a.isWithPartner != b.isWithPartner {
                     // Something came between them, and nobody boxes the air.
-                    orders.append((a.isFighting ? p.a : p.b, .stop))
+                    orders.append((a.isWithPartner ? p.a : p.b, .stop))
                 } else if a.isStanding, b.isStanding {
-                    if !p.isFighting, abs(a.position.x - b.position.x) > 1.3 * a.pointsPerMetre {
+                    if !p.hasMet, abs(a.position.x - b.position.x) > (2 * p.kind.gap + 0.58) * a.pointsPerMetre {
                         // One was stopped on the way.
                         orders += [(p.a, .goHome), (p.b, .goHome)]
                         pair = nil
-                    } else if p.isFighting {
+                    } else if p.hasMet {
                         orders += [(p.a, .goHome), (p.b, .goHome)]
                         pair = nil
-                        untilFight = .random(in: 14...30, using: &random)
+                        untilMeeting = .random(in: 9...22, using: &random)
                     } else {
                         // Both have arrived.
-                        let leftWins = Bool.random(using: &random)
-                        orders += [(p.a, .start(.fight(side: 0, wins: leftWins))), (p.b, .start(.fight(side: 1, wins: !leftWins)))]
-                        pair!.isFighting = true
+                        let parts = p.kind.parts(leftLeads: .random(using: &random))
+                        orders += [(p.a, .start(parts.0)), (p.b, .start(parts.1))]
+                        pair!.hasMet = true
                     }
                 }
             } else {
@@ -544,31 +618,59 @@ struct IdleDirector: Sendable {
         guard isIdle else { return orders }
         let taken = Set([pair?.a, pair?.b].compactMap { $0 })
         var free = dancers.filter { $0.isFree && !taken.contains($0.id) && !orders.map(\.0).contains($0.id) }
-        if pair == nil, untilFight <= 0, free.count >= 2 {
-            free.sort { $0.position.x < $1.position.x }
-            let neighbours = zip(free, free.dropFirst()).filter { a, b in
+        let below = free.filter { !$0.isPerched }.sorted { $0.position.x < $1.position.x }
+        if pair == nil, untilMeeting <= 0, below.count >= 2 {
+            let neighbours = zip(below, below.dropFirst()).filter { a, b in
                 abs(a.position.y - b.position.y) < 4 && b.position.x - a.position.x < 8 * a.pointsPerMetre
             }
             if let (a, b) = neighbours.randomElement(using: &random) {
-                orders += meet(a, b)
-                pair = Pair(a: a.id, b: b.id)
+                // All kinds take turns, in no particular order.
+                if meetings.isEmpty { meetings = Pastime.Meeting.allCases.shuffled(using: &random) }
+                let kind = meetings.removeLast()
+                orders += meet(a, b, kind)
+                pair = Pair(a: a.id, b: b.id, kind: kind)
                 free.removeAll { $0.id == a.id || $0.id == b.id }
             }
         }
 
-        // With a fight due, nobody settles into a chair while a neighbour is about to be free.
-        let isGathering = pair == nil && untilFight < 3 && dancers.count >= 2
+        // With a meeting due, nobody settles into a chair while a neighbour is about to be free.
+        let isGathering = pair == nil && untilMeeting < 3 && dancers.count(where: { !$0.isPerched }) >= 2
+        claims = claims.filter { id, _ in byID[id].map { $0.isPerched || $0.isBusy } ?? false }
         for d in free {
             let left = (wait[d.id] ?? .random(in: 1.5...6, using: &random)) - dt
             wait[d.id] = left
             guard left <= 0 else { continue }
-            let options: [Pastime] = (isGathering ? [.yawn, .stretch] : [.sit, .sit, .yawn, .stretch]).filter { $0 != last[d.id] }
-            let next = options.randomElement(using: &random)!
-            orders.append((d.id, .start(next)))
-            last[d.id] = next
-            wait[d.id] = .random(in: 2.5...9, using: &random)
+            wait[d.id] = .random(in: 2.5...8, using: &random)
+            if d.isPerched {
+                let more = stay[d.id] ?? .random(in: 1...3, using: &random)
+                stay[d.id] = more - 1
+                if more <= 0 { stay[d.id] = nil; orders.append((d.id, .hopDown)); continue }
+                // The view is what they came for.
+                let next = d.isCramped || more % 2 == 1 ? .dangle : Pastime.onPerch.filter { $0 != .dangle }.randomElement(using: &random)!
+                orders.append((d.id, .start(next)))
+                continue
+            }
+            let taken = dancers.filter { $0.isPerched || $0.isBusy }.map(\.position.x) + claims.values.map(\.x), room = d.perches.filter { p in taken.allSatisfy { abs($0 - p.x) > 0.8 * d.pointsPerMetre } }
+            sinceClimb[d.id, default: 1] += 1
+            if !isGathering, sinceClimb[d.id]! > 2, let goal = room.randomElement(using: &random) {
+                sinceClimb[d.id] = 0
+                claims[d.id] = goal
+                orders.append((d.id, .climb(goal)))
+                continue
+            }
+            orders.append((d.id, .start(next(for: d.id, isBrief: isGathering))))
         }
         return orders
+    }
+
+    /// Everybody goes through everything once, in an order of their own, before anything comes round again.
+    private mutating func next(for id: String, isBrief: Bool) -> Pastime {
+        var list = ahead[id] ?? []
+        if list.isEmpty { list = Pastime.alone.shuffled(using: &random) }
+        let i = isBrief ? list.lastIndex(where: Pastime.brief.contains) : list.count - 1
+        let choice = i.map { list.remove(at: $0) } ?? Pastime.brief.randomElement(using: &random)!
+        ahead[id] = list
+        return choice
     }
 }
 

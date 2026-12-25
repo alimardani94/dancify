@@ -68,6 +68,8 @@ struct Pose: Sendable {
     /// Degrees the whole figure is turned on the spot. Kept apart from the rest so that poses
     /// can be mixed halfway through a turn without the legs passing through each other.
     var spin: Float = 0
+    /// 1 puts the hands flat on the floor, however long the arms are.
+    var palms: Float = 0
 
     static let standing = Pose()
 
@@ -97,6 +99,7 @@ struct Pose: Sendable {
         r.footL = footL.mixed(o.footL, t)
         r.footR = footR.mixed(o.footR, t)
         r.spin = spin + remainder(o.spin - spin, 360) * t
+        r.palms = palms + (o.palms - palms) * t
         return r
     }
 

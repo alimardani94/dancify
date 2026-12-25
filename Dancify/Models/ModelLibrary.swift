@@ -9,6 +9,8 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
     var name: String
     /// Model file, relative to this dancer's folder.
     var file: String
+    /// Made by Dancify from the user's photos.
+    var isFromPhoto: Bool?
 
     /// Comes with Dancify, rather than from the user.
     var isBuiltIn: Bool { id.hasPrefix("cast-") }
@@ -19,9 +21,10 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
 
     var spec: CharacterSpec {
         // A stable favourite move, so each model has some character of its own.
-        let moves = Move.allCases.filter { $0 != .robot }
+        // Later additions are left out, or everybody's favourite would change with each one.
+        let moves = Move.allCases.prefix { $0 != .bachata }.filter { $0 != .robot }
         let pick = id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF } % moves.count
-        return CharacterSpec(id: id, name: name, tagline: "Your model", look: .model(self), signature: moves[pick])
+        return CharacterSpec(id: id, name: name, tagline: isFromPhoto == true ? "From your photo" : "Your model", look: .model(self), signature: moves[pick])
     }
 }
 

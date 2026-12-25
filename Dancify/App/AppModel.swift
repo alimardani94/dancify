@@ -30,6 +30,8 @@ final class AppModel {
     /// Recordings of real dancers the user added.
     private(set) var dances: [RecordedDance] = ModelLibrary.loadDances()
     var importError: String?
+    /// Makes dancers out of photos.
+    let studio = PhotoStudio()
     var cast: [CharacterSpec] { imported.map(\.spec) + CharacterSpec.realistic + CharacterSpec.roster }
     var isHidden = false { didSet { showOrHide() } }
     /// Set while the dancers keep out of the way by themselves.
@@ -39,6 +41,9 @@ final class AppModel {
     var hidesInFullScreen: Bool { didSet { save("hidesInFullScreen", hidesInFullScreen); lookAround() } }
     /// Off to the corners while the user works in another app.
     var makesRoom: Bool { didSet { save("makesRoom", makesRoom); lookAround() } }
+    /// Climbs onto files and folders on the desktop. Off at first, since the Finder has to be asked where they are.
+    var climbsIcons: Bool { didSet { save("climbsIcons", climbsIcons); if !climbsIcons { icons.stop() }; lookAround() } }
+    let icons = DesktopIcons()
     private(set) var isMakingRoom = false { didSet { if isMakingRoom != oldValue { arrange() } } }
     /// nil follows the music.
     var style: MusicStyle? { didSet { save("style", style?.rawValue ?? ""); music.chosenStyle = style } }
@@ -63,7 +68,7 @@ final class AppModel {
 
     /// Which way each dancer was last turned, in degrees.
     @ObservationIgnored private var facings: [String: Float]
-    @ObservationIgnored private var dancers: [String: DesktopDancer] = [:]
+    @ObservationIgnored private(set) var dancers: [String: DesktopDancer] = [:]
     @ObservationIgnored private var meshes: [String: CharacterMesh] = [:]
     @ObservationIgnored private var ticker: DisplayTicker?
     @ObservationIgnored private var shortcut: HideShortcut?
@@ -72,7 +77,7 @@ final class AppModel {
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["size": 280.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": true])
+        d.register(defaults: ["size": 280.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": false])
         size = d.double(forKey: "size")
         danceMode = DanceMode(rawValue: d.string(forKey: "danceMode") ?? "") ?? .withMusic
         inSync = d.bool(forKey: "inSync")
@@ -82,6 +87,7 @@ final class AppModel {
         pausesItself = d.bool(forKey: "pausesItself")
         hidesInFullScreen = d.bool(forKey: "hidesInFullScreen")
         makesRoom = d.bool(forKey: "makesRoom")
+        climbsIcons = d.bool(forKey: "climbsIcons")
         style = MusicStyle(rawValue: d.string(forKey: "style") ?? "")
         facings = (d.dictionary(forKey: "facings") as? [String: Double])?.mapValues(Float.init) ?? [:]
     }
@@ -99,7 +105,11 @@ final class AppModel {
     }
 
     func launch() {
+        #if DEBUG
+        if !RenderSheet.isDeaf { music.start() }
+        #else
         music.start()
+        #endif
         music.chosenStyle = style
         shortcut = HideShortcut()
         for change in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
@@ -210,6 +220,23 @@ final class AppModel {
         }
     }
 
+    /// Adds the person the studio made, and sends them on stage.
+    func addFromPhoto(_ file: URL, name: String) async throws {
+        var model = try await Task.detached { try ModelLibrary.copyIn(file) }.value
+        model.name = name
+        model.isFromPhoto = true
+        do {
+            let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
+            try takePortrait(stage, of: model)
+            try ModelLibrary.save(imported + [model])
+        } catch {
+            try? FileManager.default.removeItem(at: model.folder)
+            throw error
+        }
+        imported.append(model)
+        await add(model.id)
+    }
+
     /// Moves Dancify's copy to the Trash; the original download is untouched.
     func deleteModel(_ id: String) {
         guard let model = imported.first(where: { $0.id == id }) else { return }
@@ -269,8 +296,7 @@ final class AppModel {
         case let .listening(bpm):
             switch style ?? music.heardStyle {
             case .general: "Dancing at \(bpm) BPM"
-            case .arabic: "Dancing Arabic style at \(bpm) BPM"
-            case .persian: "Dancing Persian style at \(bpm) BPM"
+            case let style: "Dancing \(style.title) style at \(bpm) BPM"
             }
         case .needsPermission: "Can’t hear your music. Allow Dancify under System Audio Recording."
         case .failed: "Couldn’t listen to your Mac’s sound."
@@ -303,9 +329,9 @@ final class AppModel {
     private var everybody: [IdleDirector.Dancer] { dancers.values.map(\.idle).sorted { $0.id < $1.id } }
 
     /// Whether there is somebody to fight with.
-    var canFight: Bool { dancers.count > 1 && !director.hasRequest && !isMakingRoom }
-    func startFight(_ id: String) {
-        for (id, order) in director.fight(id, everybody) { dancers[id]?.follow(order, asked: true) }
+    var canMeet: Bool { dancers.count > 1 && !director.hasRequest && !isMakingRoom }
+    func meet(_ id: String, _ kind: Pastime.Meeting) {
+        for (id, order) in director.bring(id, kind, everybody) { dancers[id]?.follow(order, asked: true) }
     }
 
     /// Checks whether the dancers should step aside.
@@ -314,6 +340,25 @@ final class AppModel {
         pause = pausesItself || hidesInFullScreen ? PauseReason.current(onLowBattery: pausesItself, inFullScreen: hidesInFullScreen) : nil
         // Behind the windows they aren't in anybody's way.
         isMakingRoom = makesRoom && onTop && isUserElsewhere
+        findPerches()
+    }
+
+    /// Works out which icons can be climbed right now.
+    private func findPerches() {
+        guard climbsIcons, gravity, !isMakingRoom, !isOutOfSight, !dancers.isEmpty else {
+            for d in dancers.values where !d.perches.isEmpty { d.perches = [] }
+            return
+        }
+        icons.refreshIfDue()
+        let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+        var windows = icons.icons.isEmpty ? [] : PauseReason.windowsInTheWay
+        #if DEBUG
+        if RenderSheet.ignoresWindows { windows = [] }
+        #endif
+        for dancer in dancers.values {
+            let here = screens.first { $0.frame.minX <= dancer.centreX && dancer.centreX < $0.frame.maxX }
+            dancer.perches = Perch.all(icons: icons.icons, screens: here.map { [$0] } ?? [], windows: windows, metre: dancer.metre)
+        }
     }
 
     private var isUserElsewhere: Bool {

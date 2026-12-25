@@ -156,6 +156,20 @@ extension Sculpt {
             }
         }
 
+        return MeshData(field: field, size: (nx, ny, nz), low: lo, cell: cell) { start in
+            // Pull the vertex onto the true surface for smoother silhouettes.
+            var p = start
+            p -= normal(p) * min(max(distance(p), -cell * 0.5), cell * 0.5)
+            return (p, normal(p))
+        }
+    }
+}
+
+extension MeshData {
+    /// Surface nets through a grid of distances, x running fastest. Negative is inside.
+    /// `settle` gives each vertex its final place and normal.
+    init(field: [Float], size: (Int, Int, Int), low lo: V3, cell: Float, settle: (V3) -> (V3, V3)) {
+        let (nx, ny, nz) = size
         var mesh = MeshData()
         var vertexOfCell = [Int32](repeating: -1, count: nx * ny * nz)
         let corners: [(Int, Int, Int)] = [(0,0,0),(1,0,0),(0,1,0),(1,1,0),(0,0,1),(1,0,1),(0,1,1),(1,1,1)]
@@ -179,12 +193,10 @@ extension Sculpt {
                         sum += ca + (cb - ca) * t
                         n += 1
                     }
-                    var p = lo + (V3(Float(x), Float(y), Float(z)) + sum / n) * cell
-                    // Pull the vertex onto the true surface for smoother silhouettes.
-                    p -= normal(p) * min(max(distance(p), -cell * 0.5), cell * 0.5)
+                    let (p, normal) = settle(lo + (V3(Float(x), Float(y), Float(z)) + sum / n) * cell)
                     vertexOfCell[x + nx * (y + ny * z)] = Int32(mesh.positions.count)
                     mesh.positions.append(p)
-                    mesh.normals.append(normal(p))
+                    mesh.normals.append(normal)
                 }
             }
         }
@@ -207,6 +219,6 @@ extension Sculpt {
                 }
             }
         }
-        return mesh
+        self = mesh
     }
 }

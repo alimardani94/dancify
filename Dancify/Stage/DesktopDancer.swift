@@ -39,7 +39,7 @@ final class DesktopDancer: NSObject {
     /// Where the dancer belongs, even when out of the way for now.
     var homeX: Double { outing?.home.x ?? sim.position.x }
     /// Held, falling or getting up, rather than dancing on the spot.
-    var isMovingFast: Bool { sim.state != .grounded || sim.isTurning || sim.isFighting || pressed != nil }
+    var isMovingFast: Bool { sim.state != .grounded || sim.isTurning || sim.isWithPartner || sim.isClimbing || pressed != nil }
 
     init(_ spec: CharacterSpec, stage: StageScene, size: Double, onTop: Bool, facing: Float, model: AppModel) {
         self.spec = spec
@@ -157,15 +157,26 @@ final class DesktopDancer: NSObject {
 
     // MARK: Without music
 
+    #if DEBUG
+    /// For trial runs.
+    var doing: String { "\(sim.position) \(sim.errand.map { "\($0)" } ?? "nothing"), perched: \(sim.isPerched), \(perches.count) perches" }
+    #endif
+
+    /// Files and folders within reach, on the screen this one is on.
+    var perches: [Perch] = []
+
     var idle: IdleDirector.Dancer {
         IdleDirector.Dancer(id: spec.id, position: sim.position, pointsPerMetre: sim.camera.pointsPerMetre,
-                            isFree: sim.isFree && turningFrom == nil, isStanding: sim.isStanding, isFighting: sim.isFighting, isBusy: sim.errand != nil)
+                            isFree: sim.isFree && turningFrom == nil, isStanding: sim.isStanding, isWithPartner: sim.isWithPartner, isBusy: sim.errand != nil,
+                            isPerched: sim.isPerched, isCramped: sim.perch?.canStand == false, perches: perches)
     }
 
     func follow(_ order: IdleDirector.Order, asked: Bool = false) {
         switch order {
         case let .walk(to): sim.begin(.walk(to: to), asked: asked)
         case let .start(pastime): sim.begin(.pastime(pastime), asked: asked)
+        case let .climb(perch): sim.begin(.climb(perch), asked: asked)
+        case .hopDown: sim.hopDown()
         case .goHome: sim.goHome()
         case .stop: sim.stopErrand()
         }
@@ -182,7 +193,7 @@ final class DesktopDancer: NSObject {
             floorY: here.visibleFrame.minY,
             minX: Double(screens.map(\.frame.minX).min() ?? here.frame.minX),
             maxX: Double(screens.map(\.frame.maxX).max() ?? here.frame.maxX),
-            gravity: gravity)
+            gravity: gravity, perches: perches)
         if let p = pressed {
             if NSEvent.pressedMouseButtons & 1 == 0 {
                 pressed = nil
@@ -228,7 +239,7 @@ final class DesktopDancer: NSObject {
             let moved = (sim.position - (drawnAt ?? sim.position)) / sim.camera.pointsPerMetre
             drawnAt = sim.position
             stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: Float(dt),
-                         chair: sim.chair, facing: sim.facing, travel: V3(Float(moved.x), Float(moved.y), 0))
+                         chair: sim.chair, prop: sim.prop, facing: sim.facing, travel: V3(Float(moved.x), Float(moved.y), 0))
             SCNTransaction.commit()
         }
         place()
@@ -327,18 +338,33 @@ final class DesktopDancer: NSObject {
             i.representedObject = pastime
             menu.addItem(i)
         }
-        ask("High Five", .highFive, in: menu)
-        ask("Wave", .wave, in: menu)
-        ask("Take a Bow", .bow, in: menu)
-        ask("Sit Down", .sit, in: menu)
+        for pastime in [Pastime.highFive, .wave, .bow] { ask(pastime.title, pastime, in: menu) }
+        let alone = NSMenu(), passing = NSMenuItem(title: "Pass the Time", action: nil, keyEquivalent: "")
+        for pastime in Pastime.alone { ask(pastime.title, pastime, in: alone) }
+        passing.submenu = alone
+        menu.addItem(passing)
         let moves = NSMenu()
-        for move in Move.allCases { ask(move.title, .perform(move), in: moves) }
+        // One submenu for each style; a move that suits several is in all of them.
+        for style in MusicStyle.allCases {
+            let own = NSMenu(), i = NSMenuItem(title: style.title, action: nil, keyEquivalent: "")
+            let named = Set(MusicStyle.allCases.filter { $0 != .general }.flatMap(\.moves))
+            for move in style.moves where style != .general || !named.contains(move) { ask(move.title, .perform(move), in: own) }
+            i.submenu = own
+            moves.addItem(i)
+        }
         let show = NSMenuItem(title: "Show Me", action: nil, keyEquivalent: "")
         show.submenu = moves
         menu.addItem(show)
         menu.autoenablesItems = false
-        item("Pick a Fight", #selector(fightAction))
-        menu.items.last?.isEnabled = model.canFight
+        for (title, kind) in [("Pick a Fight", Pastime.Meeting.fight), ("Scare Someone", .scare), ("Blow a Kiss", .kiss), ("Have a Chat", .chat)] {
+            item(title, #selector(meetAction))
+            menu.items.last?.representedObject = kind
+            menu.items.last?.isEnabled = model.canMeet
+        }
+        if sim.isPerched { item("Hop Down", #selector(hopDownAction)) } else if model.climbsIcons {
+            item("Climb Onto a File", #selector(climbAction))
+            menu.items.last?.isEnabled = !perches.isEmpty && sim.isStanding
+        }
         menu.addItem(.separator())
         let directions = NSMenu()
         for (title, angle) in [("Front", 0), ("Left", -90), ("Right", 90), ("Away", 180)] {
@@ -366,7 +392,13 @@ final class DesktopDancer: NSObject {
     @objc private func askAction(_ item: NSMenuItem) {
         if let pastime = item.representedObject as? Pastime { sim.ask(pastime, isDancing: isDancing) }
     }
-    @objc private func fightAction() { model.startFight(spec.id) }
+    @objc private func meetAction(_ item: NSMenuItem) {
+        if let kind = item.representedObject as? Pastime.Meeting { model.meet(spec.id, kind) }
+    }
+    @objc private func hopDownAction() { sim.hopDown() }
+    @objc private func climbAction() {
+        if let nearest = perches.min(by: { abs($0.x - sim.position.x) < abs($1.x - sim.position.x) }) { sim.begin(.climb(nearest), asked: true) }
+    }
     @objc private func dropAction() { dropFromTop() }
     @objc private func sendHome() { model.remove(spec.id) }
 }

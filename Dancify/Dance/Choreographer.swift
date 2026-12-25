@@ -46,6 +46,43 @@ extension Move {
         case .persianArms: MoveCharacter(energy: 0.38, punch: 0.3, tempo: 60...150, style: .persian)
         case .babaKaram: MoveCharacter(energy: 0.62, punch: 0.5, tempo: 65...140, style: .persian)
         case .bandari: MoveCharacter(energy: 0.90, punch: 0.8, tempo: 80...170, style: .persian)
+        case .bachata: MoveCharacter(energy: 0.36, punch: 0.4, tempo: 76...148)
+        case .merengue: MoveCharacter(energy: 0.84, punch: 0.6, tempo: 90...180)
+        case .chaCha: MoveCharacter(energy: 0.66, punch: 0.5, tempo: 90...136)
+        case .toprock: MoveCharacter(energy: 0.86, punch: 0.9, tempo: 84...136)
+        case .dougie: MoveCharacter(energy: 0.38, punch: 0.6, tempo: 66...112)
+        case .armRoll: MoveCharacter(energy: 0.48, punch: 0.5, tempo: 96...136)
+        case .monkey: MoveCharacter(energy: 0.78, punch: 0.6, tempo: 104...170)
+        case .thumka: MoveCharacter(energy: 0.38, punch: 0.5, tempo: 66...140, style: .bollywood)
+        case .lightBulb: MoveCharacter(energy: 0.64, punch: 0.6, tempo: 76...150, style: .bollywood)
+        case .bhangra: MoveCharacter(energy: 0.90, punch: 0.8, tempo: 84...165, style: .bollywood)
+        case .braceo: MoveCharacter(energy: 0.28, punch: 0.2, tempo: 60...140, style: .flamenco)
+        case .palmas: MoveCharacter(energy: 0.60, punch: 0.6, tempo: 70...150, style: .flamenco)
+        case .zapateado: MoveCharacter(energy: 0.90, punch: 0.8, tempo: 70...140, style: .flamenco)
+        case .gwaraGwara: MoveCharacter(energy: 0.40, punch: 0.4, tempo: 70...130, style: .afrobeats)
+        case .azonto: MoveCharacter(energy: 0.62, punch: 0.6, tempo: 80...140, style: .afrobeats)
+        case .zanku: MoveCharacter(energy: 0.90, punch: 0.8, tempo: 80...130, style: .afrobeats)
+        case .heartHands: MoveCharacter(energy: 0.44, punch: 0.5, tempo: 84...136)
+        case .pointAndSweep: MoveCharacter(energy: 0.76, punch: 0.8, tempo: 84...134)
+        case .cabbagePatch: MoveCharacter(energy: 0.52, punch: 0.6, tempo: 80...122)
+        case .harlemShake: MoveCharacter(energy: 0.70, punch: 0.8, tempo: 80...116)
+        case .cumbia: MoveCharacter(energy: 0.46, punch: 0.4, tempo: 76...120)
+        case .samba: MoveCharacter(energy: 0.90, punch: 0.7, tempo: 84...150)
+        case .footwork: MoveCharacter(energy: 0.80, punch: 0.8, tempo: 84...136, style: .breaking)
+        case .backspin: MoveCharacter(energy: 0.90, punch: 0.8, tempo: 84...130, style: .breaking)
+        case .handFreeze: MoveCharacter(energy: 0.96, punch: 0.9, tempo: 80...130, style: .breaking)
+        case .popHits: MoveCharacter(energy: 0.50, punch: 0.8, tempo: 78...126, style: .popping)
+        case .lock: MoveCharacter(energy: 0.70, punch: 0.7, tempo: 86...128, style: .popping)
+        case .krump: MoveCharacter(energy: 0.95, punch: 1.0, tempo: 76...140, style: .popping)
+        case .lindy: MoveCharacter(energy: 0.88, punch: 0.6, tempo: 100...190, style: .swing)
+        case .suzieQ: MoveCharacter(energy: 0.62, punch: 0.5, tempo: 90...180, style: .swing)
+        case .shortyGeorge: MoveCharacter(energy: 0.40, punch: 0.4, tempo: 80...170, style: .swing)
+        case .hopak: MoveCharacter(energy: 0.94, punch: 0.8, tempo: 84...160, style: .folk)
+        case .irishStep: MoveCharacter(energy: 0.76, punch: 0.6, tempo: 90...150, style: .folk)
+        case .sirtaki: MoveCharacter(energy: 0.36, punch: 0.4, tempo: 60...130, style: .folk)
+        case .aramandi: MoveCharacter(energy: 0.74, punch: 0.7, tempo: 66...140, style: .indian)
+        case .tribhanga: MoveCharacter(energy: 0.26, punch: 0.2, tempo: 56...130, style: .indian)
+        case .chakkar: MoveCharacter(energy: 0.60, punch: 0.5, tempo: 72...130, style: .indian)
         }
     }
 
@@ -154,7 +191,7 @@ struct Choreographer: Sendable {
         if cue.bpm > c.tempo.upperBound { score -= 3 * log2(cue.bpm / c.tempo.upperBound) }
         if feel.style != .general {
             // Mostly its own dances, with a neighbouring move now and then.
-            if c.style == feel.style { score += 1.9 } else if c.style != .general || ![.shimmy, .hipSway, .slowSway].contains(move) { score -= 1.6 }
+            if feel.style.moves.contains(move) { score += 1.9 } else if !feel.style.neighbours.contains(move) { score -= 1.6 }
         } else if c.style != .general { score -= 2.4 }
         return score
     }

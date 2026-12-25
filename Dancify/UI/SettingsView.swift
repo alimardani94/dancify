@@ -16,6 +16,16 @@ struct SettingsView: View {
                     Text("Gravity")
                     Text("When off, dancers stay where you put them.")
                 }
+                Toggle(isOn: $model.climbsIcons) {
+                    Text("Climb onto files and folders")
+                    switch model.icons.status {
+                    case .denied: Text("Allow Dancify to control Finder in System Settings, under Privacy & Security, Automation.")
+                    case .stacked: Text("Your desktop uses Stacks, so there’s nothing to climb. Turn them off in Finder, under View, Use Stacks.")
+                    case .failed: Text("Finder didn’t say where your icons are. Dancify will keep trying.")
+                    default: Text("On the desktop, while no music plays. macOS asks you to allow this, so Dancify can ask Finder where the icons are.")
+                    }
+                }
+                .disabled(!model.gravity)
             }
             Section("Dancing") {
                 Picker("When to dance", selection: $model.danceMode) {
@@ -37,6 +47,7 @@ struct SettingsView: View {
                 Toggle("Hide when an app is full screen", isOn: $model.hidesInFullScreen)
                 LabeledContent("Hide or show the dancers yourself", value: "⌃⌥D")
             }
+            KeySection(studio: model.studio, isInSettings: true)
             Section("Dancify") {
                 Toggle("Pause when the battery is below 15%", isOn: $model.pausesItself)
                 Toggle(isOn: $model.opensAtLogin) {
@@ -73,9 +84,7 @@ struct StylePicker: View {
         Picker("Style", selection: $model.style) {
             Text("Match the Music").tag(MusicStyle?.none)
             Divider()
-            Text("Pop and Club").tag(MusicStyle?.some(.general))
-            Text("Arabic").tag(MusicStyle?.some(.arabic))
-            Text("Persian").tag(MusicStyle?.some(.persian))
+            ForEach(MusicStyle.allCases, id: \.self) { Text($0.title).tag(MusicStyle?.some($0)) }
         }
     }
 }

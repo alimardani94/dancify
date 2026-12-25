@@ -68,7 +68,7 @@ import simd
 
     /// Whoever was drawn before, everybody can be seen, hair included.
     @Test func everyoneShowsUpInAnyOrder() async throws {
-        for id in ["cast-nima", "cast-officer", "cast-elara", "cast-officer", "cast-elara", "cast-nima", "cast-officer", "cast-elara"] {
+        for id in ["cast-officer", "cast-elara", "cast-elara", "cast-officer", "cast-officer", "cast-elara"] {
             guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
             let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
             stage.update(.standing, expression: .neutral, squash: 0, height: 0, dt: 0)

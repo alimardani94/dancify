@@ -162,7 +162,8 @@ struct Skeleton: Sendable {
             let lift = V3(0, shrug * max(0, target.hand.y), 0)
             let shoulder = chestPos + chestRot.act(self.shoulder * mirror + lift)
             let reach = upperArm + foreArm
-            let goal = shoulder + chestRot.act(target.hand * mirror * reach)
+            var goal = shoulder + chestRot.act(target.hand * mirror * reach)
+            goal.y += (0.045 * scale - goal.y) * pose.palms
             let pole = chestRot.act(target.elbow * mirror)
             let ik = Self.twoBone(from: shoulder, to: goal, a: upperArm, b: foreArm, pole: pole)
             let upperRot = Self.limbRotation(from: shoulder, to: ik.mid, front: -ik.bend)

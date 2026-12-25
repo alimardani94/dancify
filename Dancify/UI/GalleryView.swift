@@ -34,7 +34,9 @@ struct GalleryView: View {
         .navigationSubtitle(model.onStage.isEmpty ? "Nobody on the desktop" : "\(model.onStage.count) on the desktop")
         .overlay { if isDropTarget { DropHint() } }
         .dropDestination(for: URL.self) { urls, _ in
-            model.importModels(urls)
+            let photos = urls.filter(PhotoStudio.isPhoto), models = urls.filter { !PhotoStudio.isPhoto($0) }
+            if !photos.isEmpty, model.studio.step == nil { model.studio.add(photos); model.studio.showsSheet = true }
+            if !models.isEmpty { model.importModels(models) }
             return !urls.isEmpty
         } isTargeted: { isDropTarget = $0 }
         .fileImporter(isPresented: $picksModel, allowedContentTypes: ModelLibrary.pickable, allowsMultipleSelection: true) { result in
@@ -46,15 +48,18 @@ struct GalleryView: View {
             Text(model.importError ?? "")
         }
         .sheet(isPresented: $model.showsGuide) { PlayGuide() }
+        .sheet(isPresented: Bindable(model.studio).showsSheet) { PhotoDancerView(studio: model.studio) }
         .toolbar {
             ToolbarItemGroup {
                 if model.isImporting {
                     ProgressView().controlSize(.small).help("Adding…")
                 } else {
-                    Button("Add", systemImage: "plus") { picksModel = true }
-                        .labelStyle(.titleAndIcon)
-                        .keyboardShortcut("o")
-                        .help("Add a 3D person or a recorded dance (⌘O)")
+                    Menu("Add", systemImage: "plus") {
+                        Button("From a Photo…", systemImage: "person.crop.square.badge.camera") { model.studio.showsSheet = true }.keyboardShortcut("n")
+                        Button("3D File…", systemImage: "cube") { picksModel = true }.keyboardShortcut("o")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .help("Make a dancer from a photo, or add a 3D person or a recorded dance")
                 }
                 Menu("Everyone", systemImage: "person.3") {
                     Button("Drop from the Top", systemImage: "arrow.down.to.line") { model.dropEveryone() }.disabled(model.onStage.isEmpty)
@@ -89,7 +94,9 @@ struct GalleryView: View {
     private var yours: some View {
         Section {
             ForEach(model.imported) { DancerCard(spec: $0.spec) }
-            AddCard { picksModel = true }
+            AddCard(title: "From a Photo", detail: "Turn someone into a dancer", icon: "camera", help: "Makes a 3D dancer from a photo, using your OpenAI account") { model.studio.showsSheet = true }
+            AddCard(title: "Add Your Own", detail: "Choose or drop a 3D file", icon: "plus",
+                    help: "A rigged person or a recorded dance: .glb, Collada (.dae) or USDZ, or a .zip or .rar with one inside") { picksModel = true }
         } header: { SectionTitle("Added by You") }
     }
 }
@@ -133,6 +140,7 @@ private struct DancerCard: View {
     @State private var isHovered = false
     @State private var asksToDelete = false
 
+    private var isFromPhoto: Bool { if case let .model(m) = spec.look { m.isFromPhoto == true } else { false } }
     private var isYours: Bool { if case let .model(m) = spec.look { !m.isBuiltIn } else { false } }
 
     var body: some View {
@@ -186,7 +194,7 @@ private struct DancerCard: View {
         .confirmationDialog("Delete “\(spec.name)”?", isPresented: $asksToDelete) {
             Button("Move to Trash", role: .destructive) { model.deleteModel(spec.id) }
         } message: {
-            Text("Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
+            Text(isFromPhoto ? "It goes to the Trash. Making it again would use your OpenAI account again." : "Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
         }
         .help(isOn ? "Send \(spec.name) home" : "Bring \(spec.name) to the desktop")
     }
@@ -214,20 +222,21 @@ private struct DanceCard: View {
 }
 
 private struct AddCard: View {
+    let title: String, detail: String, icon: String, help: String
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            CardFace(title: "Add Your Own", detail: "Choose or drop a 3D file") {
-                Image(systemName: "plus").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+            CardFace(title: title, detail: detail) {
+                Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
             }
             .background(.quaternary.opacity(isHovered ? 0.5 : 0), in: .rect(cornerRadius: 14))
             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("A rigged person or a recorded dance: .glb, Collada (.dae) or USDZ, or a .zip or .rar with one inside")
+        .help(help)
     }
 }
 
@@ -236,7 +245,7 @@ private struct DropHint: View {
         VStack(spacing: 8) {
             Image(systemName: "plus.circle.fill").font(.system(size: 44)).foregroundStyle(.tint)
             Text("Drop to Add").font(.title2.weight(.semibold))
-            Text(".glb, .dae, .usdz, .zip or .rar").foregroundStyle(.secondary)
+            Text("A photo, or a .glb, .dae, .usdz, .zip or .rar").foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)

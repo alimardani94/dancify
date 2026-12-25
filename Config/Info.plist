@@ -6,5 +6,7 @@
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Dancify listens to the music playing on your Mac so the dancers can move to the beat. Audio is analysed live and never recorded or sent anywhere.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Dancify asks Finder where the icons on your desktop are, so the dancers can climb onto them. It never opens, moves or reads your files.</string>
 </dict>
 </plist>

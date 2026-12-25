@@ -22,6 +22,22 @@ enum RenderSheet {
             Task { await renderModel(URL(fileURLWithPath: args[i + 1]), to: URL(fileURLWithPath: args[i + 2])); NSApp.terminate(nil) }
             return true
         }
+        // `--build-person front.png back.png side.png person.glb` is the last step of making a dancer from photos.
+        if let i = args.firstIndex(of: "--build-person"), i + 4 < args.count {
+            do {
+                let started = Date()
+                let views = try args[(i + 1)...(i + 3)].map { path -> CGImage in
+                    guard let image = Picture.image(try Data(contentsOf: URL(fileURLWithPath: path))) else { throw OpenAIImages.Failure.noPicture }
+                    return image
+                }
+                let body = try PhotoBody(front: views[0], back: views[1], side: views[2])
+                try body.glb().write(to: URL(fileURLWithPath: args[i + 4]))
+                for b in body.bones { print(b.name, b.at) }
+                print("\(body.mesh.indices.count / 3) triangles, \(body.texture.width)×\(body.texture.height) texture, \(Date().timeIntervalSince(started)) s")
+            } catch { print("failed:", error.localizedDescription) }
+            NSApp.terminate(nil)
+            return true
+        }
         guard let i = args.firstIndex(of: "--render-sheet"), i + 1 < args.count else { return false }
         let folder = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -65,6 +81,61 @@ enum RenderSheet {
         }
         save(strip(.sit, stages[0], 32) + strip(.yawn, stages[6], 16) + strip(.stretch, stages[1], 16) + walk,
              columns: 16, side: 170, to: folder.appending(path: "pastimes.png"), zoom: 1.25)
+        // The rest of what they do alone, one row each, seen the way they turn.
+        func scene(_ pastime: Pastime, _ stage: StageScene, _ t: Float) -> NSImage {
+            var f = pastime.frame(t)
+            let facing = pastime.facing(t) ?? 0
+            f.pose.spin += facing
+            stage.update(f.pose, expression: f.expression, squash: 0, height: 0, dt: 0, chair: f.chair, prop: f.prop, facing: facing)
+            return Snapshot.render(stage, side: 340)
+        }
+        let more: [Pastime] = [.phone, .coffee, .juggle, .pushUps, .starJumps, .nap, .meditate, .knock, .dangle]
+        for (name, people) in [("alone", [0, 4, 7, 1, 9, 6, 13, 5, 2])] {
+            save(zip(more, people).flatMap { p, who in (0..<14).map { scene(p, stages[who % stages.count], p.length * (Float($0) + 0.5) / 14) } }, columns: 14, side: 190, to: folder.appending(path: "\(name).png"), zoom: 1.2)
+        }
+        // Two people in one picture, as far apart as they really are.
+        var together: [NSImage] = []
+        for (kind, times) in [(Pastime.Meeting.chat, [1, 2.5, 4.5, 6, 7.6, 8.6, 8.98, 9.4]), (.scare, [0.6, 1.6, 2.6, 3.2, 3.4, 4.6, 5.4, 7]), (.kiss, [0.8, 1.6, 2.1, 2.6, 3.4, 5.1, 5.8, 6.8])] as [(Pastime.Meeting, [Float])] {
+            let parts = kind.parts(leftLeads: true)
+            for t in times {
+                let pictures = [scene(parts.0, stages[0], t), scene(parts.1, stages[1], t)]
+                together.append(NSImage(size: NSSize(width: 420, height: 420), flipped: false) { _ in
+                    let side: CGFloat = 336, metre = side / 2.6
+                    let far = [parts.0, parts.1].map { (CGFloat(kind.gap) - CGFloat($0.approach(t))) * metre }
+                    pictures[0].draw(in: NSRect(x: 42 - far[0], y: 0, width: side, height: side))
+                    pictures[1].draw(in: NSRect(x: 42 + far[1], y: 0, width: side, height: side))
+                    return true
+                })
+            }
+        }
+        save(together, columns: 8, side: 300, to: folder.appending(path: "together.png"), zoom: 1.1)
+        // Up a column of icons, a rest on the edge, and down again.
+        do {
+            let stage = stages[0]
+            var sim = BodySim(skeleton: meshes[0].skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(300, 0), seed: 3)
+            var world = BodySim.Surroundings()
+            let icons = [150.0, 256, 362].map { CGRect(x: 268, y: $0, width: 64, height: 64) }
+            world.perches = Perch.all(icons: icons, screens: [(CGRect(x: 0, y: 0, width: 1400, height: 900), CGRect(x: 0, y: 0, width: 1400, height: 870))], windows: [], metre: sim.camera.pointsPerMetre)
+            var shots: [NSImage] = []
+            sim.step(1 / 60, world)
+            sim.begin(.climb(world.perches.max { $0.y < $1.y }!))
+            for f in 0..<(60 * 27) {
+                sim.step(1 / 60, world)
+                if sim.isPerched, sim.errand == nil, f < 600 { sim.begin(.pastime(.dangle)) }
+                if f == 60 * 24 { sim.hopDown() }
+                guard f < 360 ? f % 18 == 8 : f > 60 * 24 ? f % 14 == 3 : f % 240 == 120 else { continue }
+                stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, prop: sim.prop, facing: sim.facing)
+                let person = Snapshot.render(stage, side: 420), origin = sim.position - sim.camera.floorPoint
+                shots.append(NSImage(size: NSSize(width: 420, height: 840), flipped: false) { _ in
+                    NSColor.systemBlue.setFill()
+                    for i in icons { NSBezierPath(roundedRect: i.offsetBy(dx: -90, dy: 20), xRadius: 8, yRadius: 8).fill() }
+                    person.draw(in: NSRect(x: origin.x - 90, y: origin.y + 20, width: 420, height: 420))
+                    return true
+                })
+            }
+            save(shots.map { tall in NSImage(size: NSSize(width: 840, height: 840), flipped: false) { _ in tall.draw(in: NSRect(x: 210, y: 0, width: 420, height: 840)); return true } }, columns: 14, side: 180, to: folder.appending(path: "climb.png"))
+        }
+
         // Every blow just before and just after it lands, then the falls and the end.
         let times: [Float] = Pastime.blows.flatMap { [$0.at - 0.16, $0.at, $0.at + 0.14] } + [6.0, 6.3, 7.4, 8.1, 8.6, 10.45, 10.75, 11.6, 13.0, 14.0, 14.7, 15.4]
         let fight = times.map { t -> NSImage in
@@ -294,6 +365,24 @@ enum RenderSheet {
         // With `--library <folder>` it goes there instead of among the user's own.
         let files = args.indices.filter { args[$0] == "--import" && $0 + 1 < args.count }.map { URL(fileURLWithPath: args[$0 + 1]) }
         if !files.isEmpty { Task { try? await Task.sleep(for: .seconds(3)); AppModel.shared.importModels(files) } }
+        // `--photo me.jpg` opens the photo sheet with that picture. `--drawings <folder>` also makes the dancer,
+        // from front.png, back.png and side.png in there instead of from OpenAI.
+        if let i = args.firstIndex(of: "--photo"), i + 1 < args.count {
+            let studio = AppModel.shared.studio
+            studio.add([URL(fileURLWithPath: args[i + 1])])
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                studio.showsSheet = true
+                guard let i = args.firstIndex(of: "--drawings"), i + 1 < args.count else { return }
+                for view in DancerPrompt.View.allCases {
+                    let data = try? Data(contentsOf: URL(fileURLWithPath: args[i + 1]).appending(path: "\(view.rawValue).png"))
+                    PretendOpenAI.script.withLock { $0.drawings[view] = data; $0.delay = 3 }
+                }
+                studio.pretend()
+                studio.name = "Trial"
+                studio.start(AppModel.shared.addFromPhoto)
+            }
+        }
         // `--line-up 8` presses that button after so many seconds.
         if let i = args.firstIndex(of: "--line-up"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task { try? await Task.sleep(for: .seconds(wait)); AppModel.shared.lineUp() } }
         // `--reopen 5` closes the gallery after so many seconds, and opens the app again two seconds later.
@@ -323,7 +412,7 @@ enum RenderSheet {
                 }
                 try? rep?.representation(using: .png, properties: [:])?.write(to: folder.appending(path: "\(mark)window\(n).png"))
             }
-            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
+            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\nicons: \(AppModel.shared.icons.status) \(AppModel.shared.icons.icons)\ndoing: \(AppModel.shared.dancers.map { "\($0.key): \($0.value.doing)" })\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
           }
         }
         return true
@@ -339,6 +428,10 @@ enum RenderSheet {
     }
 
     static var isCapturing: Bool { CommandLine.arguments.contains("--capture") }
+    /// `--deaf` leaves the sound alone, so a copy that is new to macOS doesn't stop to ask for it.
+    static var isDeaf: Bool { CommandLine.arguments.contains("--deaf") }
+    /// `--no-windows` climbs icons even when something covers them.
+    static var ignoresWindows: Bool { CommandLine.arguments.contains("--no-windows") }
 
     private static func writeIcon(_ stage: StageScene, to url: URL) {
         stage.update(Move.handsUp.pose(beat: 2.2, energy: 0.8), expression: .happy, squash: 0, height: 0, dt: 0)
