@@ -329,6 +329,15 @@ enum RenderSheet {
         return true
     }
 
+    /// Trial runs don't depend on what is in front. `--away 5,12` works in another app between those seconds; `--away real` looks at the real one.
+    private static let started = Date()
+    static var pretendsToWork: Bool? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--away"), i + 1 < args.count else { return isCapturing ? false : nil }
+        let times = args[i + 1].split(separator: ",").compactMap { Double($0) }, now = Date().timeIntervalSince(started)
+        return times.count == 2 ? now >= times[0] && now < times[1] : nil
+    }
+
     static var isCapturing: Bool { CommandLine.arguments.contains("--capture") }
 
     private static func writeIcon(_ stage: StageScene, to url: URL) {

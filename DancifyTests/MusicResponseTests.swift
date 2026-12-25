@@ -246,3 +246,19 @@ private struct SplitMixForTests: RandomNumberGenerator {
         return z ^ (z >> 31)
     }
 }
+
+/// While the user works in another app, the dancers share out the two bottom corners.
+@Test(arguments: [1, 2, 5, 20])
+func cornersLeaveTheMiddleFree(count: Int) {
+    let places = AppModel.corners(count, from: 100, to: 1540, metre: 60)
+    #expect(places.count == count && places == places.sorted())
+    #expect(places.allSatisfy { ($0 >= 130 && $0 < 100 + 0.3 * 1440) || ($0 <= 1510 && $0 > 1540 - 0.3 * 1440) })
+}
+
+@Test func onlyAWindowToWorkInSendsThemToTheCorners() {
+    func window(_ w: Double, _ h: Double, layer: Int = 0, isFront: Bool = true) -> PauseReason.Window { .init(frame: CGRect(x: 0, y: 40, width: w, height: h), layer: layer, isFront: isFront) }
+    #expect(PauseReason.isWorking([window(900, 700)]))
+    #expect(!PauseReason.isWorking([]))                                 // its windows are on another desktop
+    #expect(!PauseReason.isWorking([window(900, 700, isFront: false)])) // somebody else's window
+    #expect(!PauseReason.isWorking([window(200, 60), window(900, 700, layer: 25)]))
+}

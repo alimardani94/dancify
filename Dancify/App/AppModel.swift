@@ -35,7 +35,11 @@ final class AppModel {
     /// Set while the dancers keep out of the way by themselves.
     private(set) var pause: PauseReason? { didSet { if pause != oldValue { showOrHide() } } }
     var isOutOfSight: Bool { isHidden || pause != nil }
-    var pausesItself: Bool { didSet { save("pausesItself", pausesItself); if !pausesItself { pause = nil } } }
+    var pausesItself: Bool { didSet { save("pausesItself", pausesItself); lookAround() } }
+    var hidesInFullScreen: Bool { didSet { save("hidesInFullScreen", hidesInFullScreen); lookAround() } }
+    /// Off to the corners while the user works in another app.
+    var makesRoom: Bool { didSet { save("makesRoom", makesRoom); lookAround() } }
+    private(set) var isMakingRoom = false { didSet { if isMakingRoom != oldValue { arrange() } } }
     /// nil follows the music.
     var style: MusicStyle? { didSet { save("style", style?.rawValue ?? ""); music.chosenStyle = style } }
     var opensAtLogin: Bool {
@@ -49,13 +53,13 @@ final class AppModel {
     var loginProblem: String?
 
     /// Height of an average dancer, in points.
-    var size: Double { didSet { save("size", size); dancers.values.forEach { $0.resize(size) } } }
+    var size: Double { didSet { save("size", size); dancers.values.forEach { $0.resize(size) }; arrange() } }
     var danceMode: DanceMode { didSet { save("danceMode", danceMode.rawValue) } }
     var inSync: Bool { didSet { save("inSync", inSync) } }
     var gravity: Bool { didSet { save("gravity", gravity) } }
     /// Dance at 60 frames a second instead of 30, at about twice the processor use.
     var extraSmooth: Bool { didSet { save("extraSmooth", extraSmooth) } }
-    var onTop: Bool { didSet { save("onTop", onTop); dancers.values.forEach { $0.setOnTop(onTop) } } }
+    var onTop: Bool { didSet { save("onTop", onTop); dancers.values.forEach { $0.setOnTop(onTop) }; lookAround() } }
 
     /// Which way each dancer was last turned, in degrees.
     @ObservationIgnored private var facings: [String: Float]
@@ -68,7 +72,7 @@ final class AppModel {
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["size": 280.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true])
+        d.register(defaults: ["size": 280.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": true])
         size = d.double(forKey: "size")
         danceMode = DanceMode(rawValue: d.string(forKey: "danceMode") ?? "") ?? .withMusic
         inSync = d.bool(forKey: "inSync")
@@ -76,6 +80,8 @@ final class AppModel {
         gravity = d.bool(forKey: "gravity")
         onTop = d.bool(forKey: "onTop")
         pausesItself = d.bool(forKey: "pausesItself")
+        hidesInFullScreen = d.bool(forKey: "hidesInFullScreen")
+        makesRoom = d.bool(forKey: "makesRoom")
         style = MusicStyle(rawValue: d.string(forKey: "style") ?? "")
         facings = (d.dictionary(forKey: "facings") as? [String: Double])?.mapValues(Float.init) ?? [:]
     }
@@ -96,6 +102,12 @@ final class AppModel {
         music.start()
         music.chosenStyle = style
         shortcut = HideShortcut()
+        for change in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: change, object: nil, queue: .main) { [weak self] _ in
+                // Let a swipe finish, and don't react to somebody only passing through.
+                MainActor.assumeIsolated { self?.nextLook = 0.7 }
+            }
+        }
         #if DEBUG
         let showsGuideNow = RenderSheet.isCapturing ? CommandLine.arguments.contains("--guide") : !UserDefaults.standard.bool(forKey: "hasSeenGuide")
         #else
@@ -133,14 +145,16 @@ final class AppModel {
         guard onStage.contains(id), dancers[id] == nil else { return }   // removed while loading
         let dancer = DesktopDancer(spec, stage: stage, size: size, onTop: onTop, facing: facings[id] ?? 0, model: self)
         dancers[id] = dancer
-        dancer.enter(avoiding: dancers.values.filter { $0 !== dancer }.map(\.centreX))
+        dancer.enter(avoiding: dancers.values.filter { $0 !== dancer }.map(\.homeX))
         dancer.setHidden(isOutOfSight)
+        arrange()
     }
 
     func remove(_ id: String) {
         onStage.removeAll { $0 == id }
         save("onStage", onStage)
         dancers.removeValue(forKey: id)?.close()
+        arrange()
     }
 
     func addEveryone() {
@@ -268,7 +282,7 @@ final class AppModel {
     #if DEBUG
     var places: [String: Int] { dancers.mapValues { Int($0.centreX) } }
     #endif
-    var canLineUp: Bool { dancers.count > 1 }
+    var canLineUp: Bool { dancers.count > 1 && !isMakingRoom }
     /// Everybody walks into a row, evenly spaced, and dances the same routine from there on.
     func lineUp() {
         inSync = true
@@ -289,18 +303,49 @@ final class AppModel {
     private var everybody: [IdleDirector.Dancer] { dancers.values.map(\.idle).sorted { $0.id < $1.id } }
 
     /// Whether there is somebody to fight with.
-    var canFight: Bool { dancers.count > 1 && !director.hasRequest }
+    var canFight: Bool { dancers.count > 1 && !director.hasRequest && !isMakingRoom }
     func startFight(_ id: String) {
         for (id, order) in director.fight(id, everybody) { dancers[id]?.follow(order, asked: true) }
+    }
+
+    /// Checks whether the dancers should step aside.
+    private func lookAround() {
+        nextLook = 2
+        pause = pausesItself || hidesInFullScreen ? PauseReason.current(onLowBattery: pausesItself, inFullScreen: hidesInFullScreen) : nil
+        // Behind the windows they aren't in anybody's way.
+        isMakingRoom = makesRoom && onTop && isUserElsewhere
+    }
+
+    private var isUserElsewhere: Bool {
+        #if DEBUG
+        if let away = RenderSheet.pretendsToWork { return away }
+        #endif
+        return PauseReason.isElsewhere
+    }
+
+    /// Sends everybody to the corners, half to each side, or back again.
+    private func arrange() {
+        guard isMakingRoom else { return dancers.values.forEach { $0.comeBack() } }
+        let height = max(90, size * 0.36), metre = height / 1.63
+        for (screen, group) in Dictionary(grouping: dancers.values, by: { d in NSScreen.screens.first { $0.frame.minX <= d.homeX && d.homeX < $0.frame.maxX } ?? NSScreen.main }) {
+            guard let area = screen?.visibleFrame else { continue }
+            for (dancer, x) in zip(group.sorted { $0.homeX < $1.homeX }, Self.corners(group.count, from: area.minX, to: area.maxX, metre: metre)) {
+                dancer.makeRoom(at: x, scale: min(1, height / size))
+            }
+        }
+    }
+
+    /// Places in the two bottom corners, from left to right.
+    nonisolated static func corners(_ count: Int, from low: Double, to high: Double, metre: Double) -> [Double] {
+        let left = count / 2, right = count - left, edge = 0.5 * metre
+        let gap = min(0.8 * metre, 0.25 * (high - low) / Double(max(1, right)))
+        return (0..<left).map { low + edge + gap * Double($0) } + (0..<right).map { high - edge - gap * Double(right - 1 - $0) }
     }
 
     private func tick(_ dt: Double) {
         music.tick(dt)
         nextLook -= dt
-        if nextLook < 0, pausesItself {
-            nextLook = 2
-            pause = PauseReason.current
-        }
+        if nextLook < 0 { lookAround() }
         guard !isOutOfSight, !dancers.isEmpty else {
             ticker?.rate = 15   // just enough to keep following the music
             return
@@ -311,7 +356,7 @@ final class AppModel {
         let always = danceMode == .always
         let isDancing = always || music.isPlaying
         if isDancing { director.reset() }
-        if !isDancing || director.hasRequest {
+        if isMakingRoom { director.reset() } else if !isDancing || director.hasRequest {
             for (id, order) in director.update(dt, everybody, isIdle: !isDancing) { dancers[id]?.follow(order, asked: director.hasRequest) }
         }
         for dancer in dancers.values {

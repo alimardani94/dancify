@@ -24,7 +24,20 @@ final class DesktopDancer: NSObject {
     private var turningFrom: Double?
     private var turnedAt = 0.0
 
+    /// Chosen by the user. What is on screen can be smaller, while the dancer is out of the way.
+    private var fullSize: Double
+    private var scale = 1.0
+    private var outing: Outing?
+
+    /// A walk to a corner of the screen, getting smaller on the way, and back again.
+    private struct Outing {
+        let home: SIMD2<Double>
+        var corner: Double, small: Double, isReturning = false
+    }
+
     var centreX: Double { sim.position.x }
+    /// Where the dancer belongs, even when out of the way for now.
+    var homeX: Double { outing?.home.x ?? sim.position.x }
     /// Held, falling or getting up, rather than dancing on the spot.
     var isMovingFast: Bool { sim.state != .grounded || sim.isTurning || sim.isFighting || pressed != nil }
 
@@ -32,6 +45,7 @@ final class DesktopDancer: NSObject {
         self.spec = spec
         self.stage = stage
         self.model = model
+        fullSize = size
         let camera = StageCamera(side: Self.side(size))
         sim = BodySim(
             skeleton: stage.rig.skeleton, signature: spec.signature, camera: camera, position: .zero,
@@ -95,8 +109,39 @@ final class DesktopDancer: NSObject {
     }
 
     func resize(_ size: Double) {
-        sim.camera = StageCamera(side: Self.side(size))
+        fullSize = size
+        applySize()
+    }
+
+    private func applySize() {
+        sim.camera = StageCamera(side: Self.side(fullSize * scale))
         place()
+    }
+
+    /// Off to a corner, out of the way.
+    func makeRoom(at x: Double, scale small: Double) {
+        outing = Outing(home: outing?.home ?? sim.position, corner: x, small: small)
+    }
+
+    /// Back to where they were, at full size.
+    func comeBack() { outing?.isReturning = true }
+
+    /// Keeps at it, so somebody who is being carried or getting up sets off as soon as they can.
+    private func carryOn(_ dt: Double, floor: Double) {
+        guard let trip = outing, sim.isGrounded, !isHeld, pressed == nil else { return }
+        let goal = trip.isReturning ? trip.home.x : trip.corner, left = abs(goal - sim.position.x)
+        if left > 2, sim.walkingTo != goal { sim.move(to: goal) }
+        // Smaller the nearer to the corner, but never in a jump.
+        let far = max(40, abs(trip.home.x - trip.corner)), away = min(1, abs(sim.position.x - trip.home.x) / far)
+        let share = left <= 2 ? (trip.isReturning ? 0 : 1) : away, wanted = 1 - (1 - trip.small) * share
+        let step = min(max(wanted - scale, -dt * 0.9), dt * 0.9)
+        if abs(step) > 1e-4 { scale += step; applySize() }
+        if sim.isHeldUp { sim.rest(at: trip.home.y + (floor - trip.home.y) * share) }
+        if trip.isReturning, left <= 2, abs(scale - 1) < 1e-3 {
+            scale = 1
+            applySize()
+            outing = nil
+        }
     }
 
     #if DEBUG
@@ -172,6 +217,7 @@ final class DesktopDancer: NSObject {
             turnedAt = CACurrentMediaTime()
             if turningFrom == nil { model.remember(facing: sim.restingFacing, for: spec.id) }
         }
+        carryOn(dt, floor: world.floorY)
         sim.step(Float(dt), world)
 
         if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }

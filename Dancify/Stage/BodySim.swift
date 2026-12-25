@@ -187,6 +187,16 @@ struct BodySim: Sendable {
         begin(.walk(to: x), asked: true)
     }
 
+    /// Changes the height the dancer was put at with gravity off.
+    mutating func rest(at y: Double) {
+        guard state == .grounded, restingY != nil else { return }
+        restingY = y
+        position.y = y
+    }
+    var isHeldUp: Bool { restingY != nil }
+    var isGrounded: Bool { state == .grounded }
+    var walkingTo: Double? { if case let .walk(x) = errand { x } else { nil } }
+
     mutating func goHome() {
         if let home, abs(home - position.x) > 8 { begin(.walk(to: home)) } else { stopErrand() }
     }

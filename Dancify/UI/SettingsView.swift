@@ -28,12 +28,17 @@ struct SettingsView: View {
                     Text("Uses more power.")
                 }
             }
-            Section("Dancify") {
-                LabeledContent("Hide or show the dancers", value: "⌃⌥D")
-                Toggle(isOn: $model.pausesItself) {
-                    Text("Pause automatically")
-                    Text("While an app is full screen, or the battery is below 15%.")
+            Section("While You Work") {
+                Toggle(isOn: $model.makesRoom) {
+                    Text("Move to the corners")
+                    Text("In other apps, they shrink into the bottom corners until you’re back on the desktop.")
                 }
+                .disabled(!model.onTop)
+                Toggle("Hide when an app is full screen", isOn: $model.hidesInFullScreen)
+                LabeledContent("Hide or show the dancers yourself", value: "⌃⌥D")
+            }
+            Section("Dancify") {
+                Toggle("Pause when the battery is below 15%", isOn: $model.pausesItself)
                 Toggle(isOn: $model.opensAtLogin) {
                     Text("Open at login")
                     if let problem = model.loginProblem { Text(problem) } else if OpenAtLogin.needsApproval { Text("Allow Dancify in System Settings under Login Items.") }
@@ -41,8 +46,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 460, height: 640)
     }
 }
 

@@ -31,9 +31,9 @@ enum PauseReason: Equatable, Sendable {
     case fullScreen, lowBattery
     var label: String { self == .fullScreen ? "Paused While an App Is Full Screen" : "Paused While the Battery Is Low" }
 
-    @MainActor static var current: PauseReason? {
-        if isBatteryLow { return .lowBattery }
-        return isFullScreenInFront ? .fullScreen : nil
+    @MainActor static func current(onLowBattery: Bool, inFullScreen: Bool) -> PauseReason? {
+        if onLowBattery, isBatteryLow { return .lowBattery }
+        return inFullScreen && isFullScreenInFront ? .fullScreen : nil
     }
 
     private static var isBatteryLow: Bool {
@@ -48,14 +48,27 @@ enum PauseReason: Equatable, Sendable {
     }
 
     @MainActor private static var isFullScreenInFront: Bool {
+        guard let windows = windowsWhileElsewhere else { return false }
+        return isFullScreen(windows, screens: NSScreen.screens.map { (size: $0.frame.size, notch: $0.safeAreaInsets.top) })
+    }
+
+    /// Somebody is working in another app, rather than looking at the desktop.
+    @MainActor static var isElsewhere: Bool { windowsWhileElsewhere.map(isWorking) ?? false }
+
+    /// The app in front has a window to work in here. One whose windows are on another desktop, or swept aside to show this one, doesn't count.
+    static func isWorking(_ windows: [Window]) -> Bool {
+        windows.contains { $0.isFront && $0.layer == 0 && $0.frame.width > 240 && $0.frame.height > 160 }
+    }
+
+    /// Everything on screen, or nil when the desktop or Dancify itself is in front.
+    @MainActor private static var windowsWhileElsewhere: [Window]? {
         guard let app = NSWorkspace.shared.frontmostApplication, app != .current, app.bundleIdentifier != "com.apple.finder",
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
-        let windows = list.compactMap { w -> Window? in
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return list.compactMap { w -> Window? in
             guard let box = w[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box),
                   let layer = w[kCGWindowLayer as String] as? Int, let owner = w[kCGWindowOwnerPID as String] as? pid_t else { return nil }
             return Window(frame: frame, layer: layer, isFront: owner == app.processIdentifier)
         }
-        return isFullScreen(windows, screens: NSScreen.screens.map { (size: $0.frame.size, notch: $0.safeAreaInsets.top) })
     }
 
     /// A window as the window server lists it, measured from the top left.

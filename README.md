@@ -15,6 +15,7 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 - **30 moves**, from salsa, disco and the moonwalk to dabke, baba karam and bandari.
 - **Arabic and Persian rhythms.** Recognises maqsum, baladi, saidi and the Persian 6/8, and switches to matching moves.
 - **Your own dancers.** Add a rigged 3D person, or a recorded dance for everyone to perform.
+- **Out of your way.** Switch to another app and they walk to the bottom corners and shrink. Back on the desktop, they return to their spots.
 - **A life without music.** They fetch a chair and sit, yawn, stretch, or pick a fight with a neighbour.
 
 ## Requirements
@@ -68,7 +69,8 @@ Dance style and size are at the bottom of the gallery. For everything else, open
 - when they dance, and in which style: matched to the music, pop and club, Arabic, or Persian
 - whether they all dance the same routine
 - gravity, and extra-smooth dancing
-- pausing automatically while an app is full screen or the battery is below 15%
+- moving to the corners while you work in another app, or hiding in full-screen apps
+- pausing when the battery is below 15%
 - opening at login
 
 ## Adding your own dancers
