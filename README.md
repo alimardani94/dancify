@@ -17,10 +17,21 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 
 ## Requirements
 
-- macOS 14.4 or later
-- Xcode with Swift 6 to build it (developed with Xcode 27.3)
+macOS 14.4 or later, on an Apple silicon or Intel Mac.
 
-## Build and run
+## Install
+
+1. Download `Dancer-1.0.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
+2. Open it and drag **Dancer** to **Applications**.
+3. Open Dancer. The app isn't notarised by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down to the message about Dancer, and click **Open Anyway**.
+
+The first time, macOS also asks for permission to record system audio. Dancer needs it to hear your music. The sound is analysed live, and is never saved or sent anywhere. If you said no, turn it on under **System Settings → Privacy & Security → Screen & System Audio Recording**.
+
+Dancer has no Dock icon. Look for the dancing figure in the menu bar.
+
+## Build it yourself
+
+You need Xcode with Swift 6 (developed with Xcode 27.3).
 
 ```bash
 git clone git@github.com:alimardani94/dancify.git
@@ -30,10 +41,6 @@ open build/Build/Products/Release/Dancer.app
 ```
 
 Or open `Dancer.xcodeproj` in Xcode and press Run.
-
-The first time, macOS asks for permission to record system audio. Dancer needs it to hear your music. The sound is analysed live, and is never saved or sent anywhere. If you said no, turn it on under **System Settings → Privacy & Security → Screen & System Audio Recording**.
-
-Dancer has no Dock icon. Look for the dancing figure in the menu bar.
 
 ## Playing with the dancers
 
@@ -104,7 +111,7 @@ build/Build/Products/Debug/Dancer.app/Contents/MacOS/Dancer --render-sheet ~/Des
 ## Known limits
 
 - Style detection goes by rhythm alone. It has been tested on generated drum patterns, not on a collection of real songs, so expect some wrong guesses. You can always choose the style in Settings.
-- The app isn't notarised, so it's meant to be built on the Mac that runs it.
+- The app isn't notarised by Apple, so the first launch needs the extra step under [Install](#install).
 
 ## 3D model credits
 
