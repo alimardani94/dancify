@@ -1,0 +1,210 @@
+import AppKit
+import SceneKit
+import UniformTypeIdentifiers
+
+/// A dancer the user brought along. Files live in Application Support, so the original
+/// download can be moved or deleted.
+struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
+    var id: String
+    var name: String
+    /// Model file, relative to this dancer's folder.
+    var file: String
+
+    /// Comes with Dancer, rather than from the user.
+    var isBuiltIn: Bool { id.hasPrefix("cast-") }
+
+    var folder: URL { ModelLibrary.folder.appending(path: id, directoryHint: .isDirectory) }
+    var url: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "glb") ?? folder : folder.appending(path: file) }
+    var thumbnail: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "png") ?? folder : folder.appending(path: "thumbnail.png") }
+
+    var spec: CharacterSpec {
+        // A stable favourite move, so each model has some character of its own.
+        let moves = Move.allCases.filter { $0 != .robot }
+        let pick = id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF } % moves.count
+        return CharacterSpec(id: id, name: name, tagline: "Your model", look: .model(self), signature: moves[pick])
+    }
+}
+
+enum ModelLibrary {
+    enum Failure: LocalizedError, Equatable {
+        case fbx, unsupported(String), nothingInside, badArchive, unreadable
+
+        var errorDescription: String? {
+            switch self {
+            case .fbx: "macOS can’t read FBX files. On Mixamo choose “Collada (.dae)” as the format, or open the FBX in Blender and export it as .glb."
+            case let .unsupported(ext): "Dancer can’t read “.\(ext)” files. Use .glb, Collada (.dae), USDZ, or a .zip or .rar with one of those inside."
+            case .nothingInside: "There’s no .glb, Collada (.dae) or USDZ model in there."
+            case .badArchive: "That archive couldn’t be opened. If it has a password, unpack it first and choose the .glb inside."
+            case .unreadable: "That model file couldn’t be read."
+            }
+        }
+    }
+
+    static let folder: URL = {
+        #if DEBUG
+        // Trial runs keep their models away from the real ones.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--library"), i + 1 < args.count { return URL(fileURLWithPath: args[i + 1]).appending(path: "Models", directoryHint: .isDirectory) }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "Dancer/Models", directoryHint: .isDirectory)
+    }()
+    private static let readable = ["dae", "glb", "usdz", "usdc", "usda", "usd", "scn"]
+
+    /// Includes FBX so that picking one explains what to do instead of being greyed out.
+    static let pickable: [UTType] = [.zip, .folder, .usdz, .sceneKitScene]
+        + ["rar", "glb", "dae", "usdc", "usda", "usd", "fbx"].compactMap { UTType(filenameExtension: $0) }
+
+    private static var index: URL { folder.appending(path: "models.json") }
+
+    static func load() -> [ImportedModel] {
+        guard let data = try? Data(contentsOf: index) else { return [] }
+        let all = (try? JSONDecoder().decode([ImportedModel].self, from: data)) ?? []
+        return all.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+
+    static func save(_ models: [ImportedModel]) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(models).write(to: index, options: .atomic)
+    }
+
+    /// Copies a model and the textures it uses into `destination`.
+    static func copyIn(_ source: URL, to parent: URL = folder) throws -> ImportedModel {
+        let fm = FileManager.default
+        var isFolder: ObjCBool = false
+        guard fm.fileExists(atPath: source.path, isDirectory: &isFolder) else { throw Failure.unreadable }
+
+        var model = source
+        var unpacked: URL?
+        defer { if let unpacked { try? fm.removeItem(at: unpacked) } }
+        if isArchive(source) {
+            let temp = fm.temporaryDirectory.appending(path: "Dancer-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+            unpacked = temp
+            try unpack(source, to: temp)
+            model = try findModel(in: temp)
+        } else if isFolder.boolValue {
+            model = try findModel(in: source)
+        }
+
+        let ext = model.pathExtension.lowercased()
+        if ext == "fbx" { throw Failure.fbx }
+        guard readable.contains(ext) else { throw Failure.unsupported(ext) }
+
+        let id = "model-\(UUID().uuidString)"
+        let home = parent.appending(path: id, directoryHint: .isDirectory)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        do {
+            let file = "model.\(ext)"
+            try fm.copyItem(at: model, to: home.appending(path: file))
+            if ext == "dae" { try copyTextures(of: model, to: home) }
+            let title = title(source, model)
+            return ImportedModel(id: id, name: displayName(title), file: file)
+        } catch {
+            try? fm.removeItem(at: home)
+            throw error
+        }
+    }
+
+    /// Reads the scene off the main thread; big models take a second or two.
+    static func scene(_ url: URL) async throws -> SCNScene {
+        struct Box: @unchecked Sendable { let scene: SCNScene }
+        return try await Task.detached(priority: .userInitiated) {
+            if url.pathExtension.lowercased() == "glb" {
+                let scene = try GLBReader.scene(url)
+                SkinBuilder.attach(scene)
+                return Box(scene: scene)
+            }
+            // Passing asset folders here makes macOS refuse every Collada file, so `copyIn`
+            // makes sure textures sit exactly where the model says they are.
+            guard let scene = try? SCNScene(url: url, options: [
+                .convertToYUp: true, .animationImportPolicy: SCNSceneSource.AnimationImportPolicy.playUsingSceneTimeBase,
+            ]) else { throw Failure.unreadable }
+            SkinBuilder.attach(scene)
+            return Box(scene: scene)
+        }.value.scene
+    }
+
+    static func displayName(_ file: String) -> String {
+        let words = file.replacing("_", with: " ").replacing("-", with: " ").replacing("+", with: " ").split(separator: " ")
+        let name = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        return name.isEmpty ? "Dancer" : String(name.prefix(28))
+    }
+
+    private static func findModel(in folder: URL) throws -> URL {
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?
+            .compactMap { $0 as? URL } ?? []
+        for ext in readable { if let hit = files.first(where: { $0.pathExtension.lowercased() == ext }) { return hit } }
+        if files.contains(where: { $0.pathExtension.lowercased() == "fbx" }) { throw Failure.fbx }
+        throw Failure.nothingInside
+    }
+
+    private static func isArchive(_ file: URL) -> Bool { ["zip", "rar"].contains(file.pathExtension.lowercased()) }
+
+    /// Downloads often call the file itself "GLB" or "model"; then what it came in has the better name.
+    private static func title(_ source: URL, _ model: URL) -> String {
+        if isArchive(source) { return source.deletingPathExtension().lastPathComponent }
+        let dull: Set = ["glb", "gltf", "dae", "usdz", "fbx", "obj", "model", "models", "scene", "source", "mesh", "untitled", "3d", "3d file", "3d files", "3d model", "files", "file"]
+        var place = model.deletingPathExtension()
+        for _ in 0..<4 where dull.contains(place.lastPathComponent.lowercased()) { place.deleteLastPathComponent() }
+        let name = place.lastPathComponent
+        return name == "/" || ["downloads", "desktop", "documents"].contains(name.lowercased()) ? model.deletingPathExtension().lastPathComponent : name
+    }
+
+    private static func unpack(_ archive: URL, to folder: URL) throws {
+        if archive.pathExtension.lowercased() == "zip" {
+            _ = try run("/usr/bin/ditto", ["-x", "-k", archive.path, folder.path])
+            return
+        }
+        // These downloads can hold gigabytes for other programs, so only take what is of use here.
+        let inside = Set(try run("/usr/bin/bsdtar", ["-tf", archive.path]).split(separator: "\n").map { ($0 as NSString).pathExtension })
+        let models = inside.filter { readable.contains($0.lowercased()) }
+        guard let best = readable.first(where: { ext in models.contains { $0.lowercased() == ext } }) else {
+            throw inside.contains { $0.lowercased() == "fbx" } ? Failure.fbx : Failure.nothingInside
+        }
+        let wanted = inside.filter { $0.lowercased() == best || (best != "glb" && ["png", "jpg", "jpeg", "tga", "tif", "tiff", "bmp"].contains($0.lowercased())) }
+        _ = try run("/usr/bin/bsdtar", ["-xf", archive.path, "-C", folder.path] + wanted.flatMap { ["--include", "*.\($0)"] })
+    }
+
+    private static func run(_ tool: String, _ arguments: [String]) throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw Failure.badArchive }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Copies only the images the Collada file names, and only from beside it, so choosing a
+    /// model in Downloads never drags the rest of the folder along. References that point
+    /// elsewhere (often a path on the author's computer) are rewritten to the copy.
+    private static func copyTextures(of model: URL, to home: URL) throws {
+        let fm = FileManager.default
+        let original = String(decoding: try Data(contentsOf: model), as: UTF8.self)
+        var text = original
+        let source = model.deletingLastPathComponent()
+        for match in original.matches(of: /<(?:init_from|ref)[^>]*>\s*([^<]+?)\s*<\//) {
+            let written = String(match.1)
+            let raw = written.removingPercentEncoding ?? written
+            let parts = raw.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init).filter { $0 != "." }
+            guard let name = parts.last, name.contains("."), !name.hasPrefix(".") else { continue }
+            let isLocal = !raw.hasPrefix("/") && !raw.contains(":") && !parts.contains("..")
+            let asWritten = parts.joined(separator: "/")
+            let places = (isLocal ? [asWritten] : []) + ["textures/\(name)", name, "images/\(name)"]
+            guard let place = places.first(where: { fm.fileExists(atPath: source.appending(path: $0).path) }) else { continue }
+            let target = home.appending(path: place)
+            if !fm.fileExists(atPath: target.path) {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.copyItem(at: source.appending(path: place), to: target)
+            }
+            if place != asWritten || !isLocal {
+                let link = place.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? place
+                text = text.replacing(">\(written)<", with: ">\(link)<")
+            }
+        }
+        if text != original { try Data(text.utf8).write(to: home.appending(path: "model.dae")) }
+    }
+}

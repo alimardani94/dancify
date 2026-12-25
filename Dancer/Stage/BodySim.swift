@@ -1,0 +1,667 @@
+import Foundation
+import simd
+
+/// Everything a dancer does on the desktop: standing, dancing, being carried, falling,
+/// crashing and getting back up. Positions are in screen points with +Y up; no UI in here.
+struct BodySim: Sendable {
+    enum State: Equatable, Sendable {
+        case grounded
+        case held(Joint)
+        /// `crash` is decided on release: long drops end flat out, short hops land on the feet.
+        case falling(crash: Bool)
+        case landing
+        case crashed
+        case gettingUp
+    }
+
+    struct Surroundings: Sendable {
+        var beat = 0.0
+        var isDancing = false
+        var feel = MusicFeel()
+        var cue = Cue()
+        var bpm = 116.0
+        var inSync = false
+        /// Performances by real dancers, if the user has added any.
+        var dances: [RecordedDance] = []
+        var floorY = 0.0
+        var minX = 0.0
+        var maxX = 1440.0
+        /// Off: dancers stay wherever they are put.
+        var gravity = true
+    }
+
+    /// Something to do while there is no music.
+    enum Errand: Equatable, Sendable { case walk(to: Double), pastime(Pastime) }
+
+    static let gravity = 2600.0
+    /// Hitting the floor faster than this (pt/s) knocks a dancer over.
+    static let crashSpeed = 1250.0
+
+    var camera: StageCamera
+    /// Screen position of the floor point under the dancer.
+    var position: SIMD2<Double>
+    var velocity = SIMD2<Double>.zero
+    private(set) var state: State = .grounded
+    private(set) var pose = Pose.standing
+    private(set) var expression = Expression.happy
+    private(set) var squash: Float = 0
+    /// Metres between the feet and the floor.
+    private(set) var height: Float = 0
+
+    private(set) var errand: Errand?
+    /// The viewer asked for this errand, so music doesn't interrupt it.
+    private(set) var isAsked = false
+    /// Set while the pointer strokes the dancer's head.
+    var isStroked = false
+    private var comfort: Float = 0
+    /// 0…1, how far a chair has been pulled up behind the dancer.
+    private(set) var chair: Float = 0
+    private var reaction: Reaction?
+    /// Where the pointer is while it is close by, for a glance in its direction.
+    var pointer: SIMD2<Double>?
+    private var glance = SIMD2<Float>.zero
+    private var flop = SIMD2<Float>.zero          // limbs lagging behind while carried, in metres
+    private var flopSpeed = SIMD2<Float>.zero
+    private var jolt = SIMD2<Double>.zero
+
+    private let skeleton: Skeleton
+    private var choreographer: Choreographer
+    private var motion: NaturalMotion
+    /// Degrees the dancer is turned: 0 faces the viewer, 90 faces the right of the screen.
+    private(set) var facing: Float
+    private var facingGoal: Float
+    /// Overrides where the user has the dancer face, while walking or squaring up to somebody.
+    private var attention: Float?
+    private var errandClock: Float = 0
+    private var stride: Float = 0             // walking cycles so far
+    private var pace: Float = 0               // 0…1 of walking speed
+    /// Where to return to after wandering off.
+    private var home: Double?
+    private var clock: Float = 0              // seconds in the current state
+    private var life: Float
+    private var blendFrom = Pose.standing
+    private var blendTime: Float = 1
+    private var blendLength: Float = 0.001
+    private var roll: Float = 0               // radians, how far the body is tipped over
+    private var rollSpeed: Float = 0
+    private var rollAtRelease: Float = 0
+    private var fallTime: Float = 1           // predicted seconds until impact
+    private var tip: Float = 1                // +1: head lands on the viewer's left
+    private var cursor = SIMD2<Double>.zero
+    private var grabOffset = SIMD2<Double>.zero
+    private var squashSpeed: Float = 0
+    private var restingY: Double?             // where the dancer was put with gravity off
+    private var danceAmount: Float = 0
+
+    init(skeleton: Skeleton, signature: Move, camera: StageCamera, position: SIMD2<Double>, seed: UInt64, facing: Float = 0) {
+        self.skeleton = skeleton
+        self.camera = camera
+        self.position = position
+        choreographer = Choreographer(signature: signature, seed: seed)
+        motion = NaturalMotion(seed: seed)
+        self.facing = facing
+        facingGoal = facing
+        life = Float(seed % 97)
+    }
+
+    // MARK: Input
+
+    mutating func grab(_ joint: Joint, at point: SIMD2<Double>) {
+        enter(.held(joint), blend: 0.22)
+        roll = 0
+        rollSpeed = 0
+        velocity = .zero
+        cursor = point
+        grabOffset = screenPoint(skeleton.solve(pose)[joint]) - point
+    }
+
+    /// A quick click rather than a drag.
+    mutating func poke(_ joint: Joint, at point: SIMD2<Double>) {
+        guard state == .grounded else { return }
+        let middle = screenPoint(skeleton.solve(pose)[.chest]).x, mine = cos(facing * .pi / 180) >= 0 ? 1.0 : -1.0
+        reaction = Reaction(joint: joint, side: (point.x - middle) * mine >= 0 ? 1 : -1)
+        if case .pastime(.sit) = errand { return }
+        stopErrand()
+    }
+
+    mutating func drag(to point: SIMD2<Double>) { cursor = point }
+
+    mutating func release(_ world: Surroundings) {
+        guard case .held = state else { return }
+        velocity = simd_clamp(velocity, SIMD2(repeating: -2600), SIMD2(repeating: 2600))
+        if world.gravity {
+            restingY = nil
+            startFalling(world)
+        } else {
+            restingY = position.y
+            velocity = .zero
+            enter(.grounded, blend: 0.35)
+        }
+    }
+
+    /// Drops the dancer in from wherever they are, landing on their feet.
+    mutating func makeEntrance() {
+        rollAtRelease = 0
+        enter(.falling(crash: false), blend: 0.001)
+    }
+
+    mutating func nextMove() { choreographer.nextMove() }
+
+    var move: Move { choreographer.move }
+    var isTurning: Bool { abs(facingGoal - facing) > 1 && attention == nil }
+    /// Where the dancer will face once they have finished turning, within ±180°.
+    var restingFacing: Float { remainder(facingGoal, 360) }
+
+    /// On their feet with nothing to do.
+    var isFree: Bool { isStanding && danceAmount < 0.05 }
+    var isStanding: Bool { state == .grounded && errand == nil }
+    var isFighting: Bool { if case .pastime(.fight) = errand { true } else { false } }
+
+    mutating func begin(_ next: Errand, asked: Bool = false) {
+        guard state == .grounded else { return }
+        isAsked = asked
+        if case .walk = next { home = home ?? position.x }
+        attention = nil
+        switch next {
+        case let .pastime(.fight(side, _)): attention = side == 0 ? 72 : -72
+        case .pastime(.highFive), .pastime(.wave), .pastime(.bow): attention = 0       // to the viewer
+        default: break
+        }
+        errand = next
+        errandClock = 0
+        reblend(0.45)
+    }
+
+    /// Something the viewer wants to see. A move is worked into the dance while music plays.
+    mutating func ask(_ pastime: Pastime, isDancing: Bool) {
+        guard state == .grounded else { return }
+        if case let .perform(move) = pastime, isDancing { stopErrand(); choreographer.perform(move); return }
+        reaction = nil
+        begin(.pastime(pastime), asked: true)
+    }
+
+    /// Walks to a new place and stays there.
+    mutating func move(to x: Double) {
+        guard state == .grounded else { return }
+        home = x
+        begin(.walk(to: x), asked: true)
+    }
+
+    mutating func goHome() {
+        if let home, abs(home - position.x) > 8 { begin(.walk(to: home)) } else { stopErrand() }
+    }
+
+    mutating func stopErrand() {
+        guard errand != nil || attention != nil else { return }
+        errand = nil
+        isAsked = false
+        attention = nil
+        pace = 0
+        // From the floor it takes a moment longer.
+        reblend(pose.hipsPosition.y < 0.4 ? 0.7 : 0.4)
+    }
+
+    private mutating func reblend(_ length: Float) {
+        blendFrom = pose
+        blendTime = 0
+        blendLength = length
+    }
+
+    mutating func turn(by degrees: Float) { facingGoal += degrees }
+    /// Turns the short way round.
+    mutating func face(_ degrees: Float) { facingGoal = facing + remainder(degrees - facing, 360) }
+
+    // MARK: Simulation
+
+    mutating func step(_ dt: Float, _ world: Surroundings) {
+        let dt = min(dt, 1 / 20)
+        clock += dt
+        life += dt
+        blendTime += dt
+        if let attention {
+            facing += remainder(attention - facing, 360) * (1 - exp(-dt * 7))
+        } else {
+            if errand == nil, abs(facingGoal - facing) > 180 { facing += 360 * ((facingGoal - facing) / 360).rounded() }
+            facing += (facingGoal - facing) * (1 - exp(-dt * 9))
+        }
+        let floor = world.gravity ? world.floorY : (restingY ?? world.floorY)
+
+        var target: Pose
+        switch state {
+        case .grounded:
+            settleOntoFloor(floor, world)
+            if world.isDancing, !isAsked { stopErrand() }
+            var chairWanted: Float = 0
+            danceAmount += ((world.isDancing && !isAsked ? 1 : 0) - danceAmount) * min(1, dt * 5)
+            target = idle()
+            if let errand { target = run(errand, dt, &chairWanted) }
+            chair += (chairWanted - chair) * (1 - exp(-dt * 14))
+            if danceAmount > 0.01 {
+                let moving = dance(world, dt)
+                target.spin = moving.spin
+                target = target.mixed(moving, smooth(danceAmount))
+            }
+            shuffleRound(&target)
+            look(&target, dt)
+            comfort += ((isStroked && !isFighting ? 1 : 0) - comfort) * (1 - exp(-dt * 4))
+            if comfort > 0.01 {
+                // Leans into the hand, and sways a little.
+                let side: Float = (pointer.map { $0.x - screenPoint(V3(0, 1.5, 0)).x } ?? 0) >= 0 ? 1 : -1, purr = sin(life * 2.6)
+                let share = comfort * (1 - 0.4 * danceAmount)
+                target.head = simd_slerp(target.head, .turn(pitch: 7, roll: -13 * side + 4 * purr), share)
+                target.spine = target.spine * .turn(roll: (-3 * side + 1.5 * purr) * share)
+            }
+            target.spin += facing
+            if danceAmount > 0.5 { expression = .happy; if errand == nil { returnHome(dt) } } else if errand == nil { expression = .neutral }
+            if comfort > 0.5 { expression = .happy }
+            if reaction != nil {
+                reaction!.advance(dt)
+                reaction!.apply(to: &target)
+                expression = reaction!.expression
+                if reaction!.isOver { reaction = nil }
+            }
+        case let .held(joint):
+            target = dangle(from: joint, dt)
+            expression = clock > 0.15 ? .scared : .happy
+        case .falling:
+            target = fall(dt, floor, world)
+            expression = .scared
+        case .landing:
+            target = land()
+            target.spin += facing
+            expression = .happy
+            if clock > 0.55 { enter(.grounded, blend: 0.35) }
+        case .crashed:
+            target = lyingDown()
+            // Skid to a stop.
+            position.x += velocity.x * Double(dt)
+            velocity.x *= exp(-7 * Double(dt))
+            keepOnScreen(world)
+            expression = .dizzy
+            if clock > 1.25 { enter(.gettingUp, blend: 0.001) }
+        case .gettingUp:
+            target = getUp()
+            expression = clock < 1.0 ? .dizzy : .happy
+            if clock > Self.getUpLength { enter(.grounded, blend: 0.45) }
+        }
+
+        let t = smooth(blendTime / blendLength)
+        pose = t < 1 ? blendFrom.mixed(target, t) : target
+        height = Float((position.y - floor) / camera.pointsPerMetre)
+
+        // Impacts squash the body like a spring.
+        squashSpeed += (-squash * 420 - squashSpeed * 22) * dt
+        squash = min(max(squash + squashSpeed * dt, -0.12), 0.32)
+
+        if case let .held(joint) = state { followCursor(joint, dt) }
+        if state != .grounded { chair *= exp(-dt * 14) }
+    }
+
+    private mutating func enter(_ next: State, blend: Float) {
+        state = next
+        clock = 0
+        blendFrom = pose
+        blendTime = 0
+        blendLength = max(blend, 0.001)
+        danceAmount = 0
+        motion.reset()
+        reaction = nil
+        glance = .zero
+        if case .held = next { flop = .zero; flopSpeed = .zero; jolt = .zero }
+        errand = nil
+        isAsked = false
+        attention = nil
+        pace = 0
+        comfort = 0
+        if next != .grounded { home = nil }
+    }
+
+    func screenPoint(_ p: V3) -> SIMD2<Double> { position + camera.project(p) - camera.floorPoint }
+
+    // MARK: Standing
+
+    private mutating func settleOntoFloor(_ floor: Double, _ world: Surroundings) {
+        keepOnScreen(world)
+        if position.y > floor + 6 {
+            startFalling(world)         // the Dock hid, or the display changed
+        } else {
+            position.y = floor
+        }
+    }
+
+    private mutating func keepOnScreen(_ world: Surroundings) {
+        let margin = 0.35 * camera.pointsPerMetre
+        let lo = world.minX + margin, hi = max(lo, world.maxX - margin)
+        if position.x < lo { position.x = lo; velocity.x = abs(velocity.x) * 0.45 }
+        if position.x > hi { position.x = hi; velocity.x = -abs(velocity.x) * 0.45 }
+    }
+
+    private mutating func dance(_ world: Surroundings, _ dt: Float) -> Pose {
+        let beat = world.beat + NaturalMotion.lead * world.bpm / 60
+        let pose = choreographer.pose(beat: beat, cue: world.cue, feel: world.feel, dances: world.dances, inSync: world.inSync)
+        return motion.apply(pose, feel: world.feel, isSnappy: choreographer.move.isSnappy, isRecorded: choreographer.dance != nil, dt)
+    }
+
+    private mutating func run(_ job: Errand, _ dt: Float, _ chair: inout Float) -> Pose {
+        errandClock += dt
+        switch job {
+        case let .walk(to):
+            let left = to - position.x, direction: Double = left > 0 ? 1 : -1
+            attention = Float(90 * direction)
+            // Set off once mostly turned, and ease in and out.
+            let ready = abs(remainder(facing - Float(90 * direction), 360)) < 40
+            let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
+            let goal: Float = ready ? min(1, Float(abs(left) / (0.30 * size)) + 0.12) : 0
+            pace += (goal - pace) * (1 - exp(-dt * 7))
+            let ahead = min(abs(left), Double(1.05 * pace * dt) * size)
+            position.x += ahead * direction
+            stride += Float(ahead / size) / (Pastime.stride * max(0.35, min(1, pace)))
+            expression = .neutral
+            if abs(left) < 1 {
+                errand = nil
+                isAsked = false
+                attention = nil
+                pace = 0
+                if let home, abs(home - position.x) < 2 { self.home = nil }
+                reblend(0.35)
+            }
+            return Pastime.walking(stride, amount: max(0.35, min(1, pace)) * smooth(pace * 4))
+        case let .pastime(pastime):
+            let frame = pastime.frame(errandClock)
+            expression = frame.expression
+            chair = frame.chair
+            if case let .fight(side, wins) = pastime {
+                let slid = Pastime.thrown(errandClock, wins: wins) - Pastime.thrown(errandClock - dt, wins: wins)
+                position.x += Double(slid * skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre * (side == 0 ? -1 : 1)
+                func passed(_ t: Float) -> Bool { errandClock >= t && errandClock - dt < t }
+                for blow in Pastime.blows where blow.byWinner != wins && blow.lands && passed(blow.at) { squashSpeed = blow.force * 0.7 }
+                if passed(Pastime.knockdown(wins: wins).at + Pastime.flight) { squashSpeed = 5 }
+            }
+            if errandClock >= pastime.length {
+                errand = nil
+                isAsked = false
+                attention = nil
+                reblend(0.4)
+            }
+            return frame.pose
+        }
+    }
+
+    /// When music starts while out for a wander, dance back to the old spot.
+    private mutating func returnHome(_ dt: Float) {
+        guard let home else { return }
+        let left = home - position.x, step = 0.55 * camera.pointsPerMetre * Double(dt)
+        if abs(left) <= step { position.x = home; self.home = nil } else { position.x += left > 0 ? step : -step }
+    }
+
+    /// Small steps on the spot while being turned, instead of rotating like a statue.
+    private func shuffleRound(_ p: inout Pose) {
+        if case .walk = errand { return }
+        let hurry = min(1, abs(attention.map { remainder($0 - facing, 360) } ?? facingGoal - facing) / 45) * (1 - chair)
+        guard hurry > 0.02 else { return }
+        let step = sin(life * 17)
+        p.footL.position.y += 0.05 * hurry * max(0, step)
+        p.footR.position.y += 0.05 * hurry * max(0, -step)
+    }
+
+    private func idle() -> Pose {
+        var p = Pose()
+        let breath = sin(life * 1.9), sway = sin(life * 0.7)
+        p.hipsPosition = V3(0.022 * sway, 0.822 + 0.004 * breath, 0)
+        p.hips = .turn(roll: 2.5 * sway)
+        p.spine = .turn(pitch: 1.5 * breath, roll: -2.5 * sway)
+        p.head = .turn(pitch: 2 * sin(life * 0.9), yaw: 20 * sin(life * 0.43) * sin(life * 0.29))
+        p.armL = ArmTarget(0.20 + 0.015 * breath, -0.93, 0.10)
+        p.armR = ArmTarget(0.20 + 0.015 * breath, -0.93, 0.10)
+        return p
+    }
+
+    /// Notices a pointer close by, the way anybody would. Dancers mostly mind their dancing.
+    private mutating func look(_ p: inout Pose, _ dt: Float) {
+        var goal = SIMD2<Float>.zero
+        if let pointer, attention == nil, errand == nil, abs(remainder(facing, 360)) < 70 {
+            let d = (pointer - screenPoint(V3(0, 1.45 * skeleton.hipHeight / Skeleton.referenceHipHeight, 0))) / camera.pointsPerMetre
+            let near = Float(1 - min(1, max(0, (simd_length(d) - 0.9) / 0.6))) * (1 - 0.6 * danceAmount)
+            goal = SIMD2(atan2(Float(d.x), 0.7) * 180 / .pi - remainder(facing, 360), -atan2(Float(d.y), 0.9) * 180 / .pi)
+            goal = simd_clamp(goal, SIMD2(-52, -26), SIMD2(52, 26)) * near
+        }
+        glance += (goal - glance) * (1 - exp(-dt * 6))
+        guard simd_length(glance) > 0.3 else { return }
+        let share = min(1, simd_length(glance) / 25) * (1 - 0.6 * danceAmount)
+        p.head = simd_slerp(p.head, .turn(pitch: glance.y, yaw: glance.x * 0.8), share)
+        p.chest = p.chest * .turn(yaw: glance.x * 0.2)
+    }
+
+    // MARK: Carrying
+
+    private mutating func dangle(from joint: Joint, _ dt: Float) -> Pose {
+        var p = Pose()
+        // Struggles at first, then hangs there resignedly, wriggling now and then.
+        let effort = 0.30 + 0.70 * exp(-clock * 0.55) + 0.35 * smooth(sin(life * 0.8) * 4 - 2.6)
+        let kick = sin(life * 9) * effort, kick2 = sin(life * 7.3 + 1) * effort
+        // Arms and legs are heavy: they lag when the hand speeds up and swing on when it stops.
+        let pull = simd_clamp((velocity - jolt) / Double(max(dt, 1e-3)) / camera.pointsPerMetre, SIMD2(repeating: -45), SIMD2(repeating: 45))
+        jolt = velocity
+        for _ in 0..<2 {
+            flopSpeed += (SIMD2(-Float(pull.x), -Float(pull.y)) * 0.55 - flop * 90 - flopSpeed * 6.5) * (dt / 2)
+            flop = simd_clamp(flop + flopSpeed * (dt / 2), SIMD2(repeating: -0.26), SIMD2(repeating: 0.26))
+        }
+        p.hipsPosition = V3(0, 0.84, 0)
+        p.spine = .turn(roll: 4 * kick2)
+        p.head = .turn(pitch: 10, yaw: 16 * sin(life * 2.2))
+        p.footL = FootTarget(position: V3(0.12, 0.14 + 0.05 * kick, 0.10 * kick), rotation: .turn(pitch: 28))
+        p.footR = FootTarget(position: V3(-0.12, 0.14 - 0.05 * kick, -0.10 * kick), rotation: .turn(pitch: 28))
+        p.armL = ArmTarget(0.70, -0.15 + 0.22 * kick2, 0.25)
+        p.armR = ArmTarget(0.70, -0.15 - 0.22 * kick2, 0.25)
+        // Sideways on screen is only sideways for the body while it faces the viewer.
+        let across = flop.x * cos(facing * .pi / 180), ahead = flop.x * sin(facing * .pi / 180)
+        for foot in [\Pose.footL, \Pose.footR] { p[keyPath: foot].position += V3(across, max(-0.05, flop.y * 0.6), ahead) }
+        p.armL.hand += V3(across * 1.2, flop.y * 1.3, ahead)
+        p.armR.hand += V3(-across * 1.2, flop.y * 1.3, ahead)
+        p.head = p.head * .turn(pitch: -40 * flop.y, roll: -55 * across)
+        let hanging = ArmTarget(0.10, 0.98, 0.02, elbow: V3(1, 0, -0.3))
+        var rest: Float = 0
+        switch joint {
+        case .handL, .foreL: p.armL = hanging
+        case .handR, .foreR: p.armR = hanging
+        // Picked up by a leg: hang upside down.
+        case .footL, .shinL, .footR, .shinR:
+            rest = roll < 0 ? -.pi : .pi
+            p.armL = ArmTarget(0.35, 0.85 + 0.1 * kick2, 0.15)
+            p.armR = ArmTarget(0.35, 0.85 - 0.1 * kick2, 0.15)
+        default: break
+        }
+        p.spin = facing
+        // The body trails behind the cursor like a pendulum.
+        let trail = Float(min(max(velocity.x / 1500, -1), 1)) * 0.95
+        let goal = rest + (rest == 0 ? trail : -trail)
+        rollSpeed += ((goal - roll) * 70 - rollSpeed * 7) * dt
+        roll += rollSpeed * dt
+        p.rotateWhole(Quat(angle: roll, axis: [0, 0, 1]), about: V3(0, 0.84, 0))
+        p.translate(V3(0, Self.headroom(roll), 0))
+        return p
+    }
+
+    /// Lifts an upside-down body so its arms still fit in the window.
+    private static func headroom(_ roll: Float) -> Float { 0.14 * (1 - cos(roll)) }
+
+    private mutating func followCursor(_ joint: Joint, _ dt: Float) {
+        let old = position
+        let goal = cursor + grabOffset
+        position += goal - screenPoint(skeleton.solve(pose)[joint])
+        // Slide the grabbed limb under the cursor, then keep it there.
+        grabOffset *= exp(-8 * Double(dt))
+        let raw = (position - old) / Double(dt)
+        velocity += (raw - velocity) * min(1, Double(dt) * 14)
+    }
+
+    // MARK: Falling
+
+    private mutating func startFalling(_ world: Surroundings) {
+        // Work with the shortest way round so an upside-down body tips the natural way.
+        roll = remainder(roll, 2 * .pi)
+        rollAtRelease = roll
+        let drop = max(0, position.y - world.floorY)
+        let impact = (velocity.y * velocity.y + 2 * Self.gravity * drop).squareRoot()
+        let crash = impact > Self.crashSpeed || (abs(roll) > 1.2 && drop > 40)
+        tip = abs(roll) > 0.12 ? (roll > 0 ? 1 : -1) : (velocity.x > 0 ? 1 : -1)
+        fallTime = Float(max(0.12, (velocity.y + impact) / Self.gravity))
+        enter(.falling(crash: crash), blend: crash ? 0.18 : 0.12)
+    }
+
+    private mutating func fall(_ dt: Float, _ floor: Double, _ world: Surroundings) -> Pose {
+        velocity.y -= Self.gravity * Double(dt)
+        position += velocity * Double(dt)
+        keepOnScreen(world)
+
+        var p = Pose()
+        guard case let .falling(crash) = state else { return p }
+        p.hipsPosition = V3(0, 0.84, 0)
+        if crash {
+            let a = life * 15
+            p.spine = .turn(pitch: -10)
+            p.head = .turn(pitch: -8, yaw: 18 * sin(a * 0.5))
+            p.armL = ArmTarget(0.72, 0.45 + 0.35 * sin(a), 0.35 * cos(a), elbow: V3(0.6, -0.4, -0.6))
+            p.armR = ArmTarget(0.72, 0.45 - 0.35 * sin(a), -0.35 * cos(a), elbow: V3(0.6, -0.4, -0.6))
+            p.footL = FootTarget(position: V3(0.17, 0.20 + 0.08 * sin(a * 0.8), 0.20 * sin(a * 0.8)), rotation: .turn(pitch: 25))
+            p.footR = FootTarget(position: V3(-0.17, 0.20 - 0.08 * sin(a * 0.8), -0.20 * sin(a * 0.8)), rotation: .turn(pitch: 25))
+            let start = Quat(angle: rollAtRelease, axis: [0, 0, 1])
+            let t = smooth(clock / fallTime)
+            p.spin = remainder(facing, 360) * (1 - t)      // end up on their back, face to the viewer
+            p.rotateWhole(simd_slerp(start, Self.flat(tip), t), about: V3(0, 0.84, 0))
+            p.translate(V3(0, Self.headroom(rollAtRelease) * (1 - t), 0))
+        } else {
+            p.armL = ArmTarget(0.75, 0.35, 0.10)
+            p.armR = p.armL
+            p.footL = FootTarget(position: V3(0.13, 0.16, 0.03), rotation: .turn(pitch: 22, yaw: 10))
+            p.footR = FootTarget(position: V3(-0.13, 0.12, 0.03), rotation: .turn(pitch: 22, yaw: -10))
+            p.spin = facing
+            let left = max(0, 1 - clock / min(fallTime, 0.25))
+            p.rotateWhole(Quat(angle: rollAtRelease * left, axis: [0, 0, 1]), about: V3(0, 0.84, 0))
+        }
+
+        // Touch down when the lowest limb reaches the floor, not when the anchor does.
+        var mixed = blendFrom.mixed(p, smooth(blendTime / blendLength))
+        mixed.applySpin()
+        let solved = skeleton.solve(mixed)
+        let lowest = solved.position.map(\.y).min()! - 0.07
+        let clearance = position.y - floor + Double(lowest) * camera.pointsPerMetre
+        if velocity.y < 0, clearance <= 0 {
+            let shift = Float((position.y - floor) / camera.pointsPerMetre)
+            let speed = Float(min(1, -velocity.y / 2200))
+            pose = mixed
+            pose.translate(V3(0, shift / (skeleton.hipHeight / Skeleton.referenceHipHeight), 0))
+            position.y = floor
+            velocity.y = 0
+            squashSpeed = 5.5 * speed
+            enter(crash ? .crashed : .landing, blend: crash ? 0.10 : 0.07)
+            if !crash { velocity.x = 0 }
+            return pose
+        }
+        return p
+    }
+
+    /// Body orientation when flat on the back, head to one side, turned a little to the viewer.
+    private static func flat(_ tip: Float) -> Quat {
+        let a: Float = 0.75
+        let up = V3(-tip, 0, 0), front = V3(0, cos(a), sin(a))
+        return Quat(simd_float3x3(cross(up, front), up, front)).normalized
+    }
+
+    private func land() -> Pose {
+        var p = Pose()
+        // Deep knee bend, then rise.
+        let deep = clock < 0.10 ? smooth(clock / 0.10) : 1 - smooth((clock - 0.10) / 0.40)
+        p.hipsPosition = V3(0, 0.81 - 0.30 * deep, -0.06 * deep)
+        p.hips = .turn(pitch: 16 * deep)
+        p.spine = .turn(pitch: 18 * deep)
+        p.head = .turn(pitch: -26 * deep)
+        p.footL.position.x = 0.15
+        p.footR.position.x = -0.15
+        p.armL = ArmTarget(0.62, -0.45, 0.20).mixed(.hanging, 1 - deep)
+        p.armR = p.armL
+        return p
+    }
+
+    // MARK: Flat out, and back up again
+
+    private func lyingDown() -> Pose {
+        var p = Pose()
+        let q = Self.flat(tip)
+        // A couple of small bounces before coming to rest.
+        let bounce = clock < 0.5 ? abs(sin(clock * 2 * .pi * 2)) * 0.13 * pow(1 - clock / 0.5, 2) : 0
+        p.hipsPosition = V3(0, 0.150 + bounce, 0)
+        p.hips = q
+        p.spine = .turn(pitch: -3)
+        p.head = .turn(pitch: 4, yaw: 8 * sin(clock * 5))
+        func foot(_ x: Float, _ y: Float, _ z: Float) -> FootTarget {
+            var at = p.hipsPosition + q.act(V3(x, y, z))
+            at.y = max(at.y, 0.07)
+            return FootTarget(position: at, rotation: q)
+        }
+        p.footL = foot(0.20, -0.70, 0)
+        p.footR = foot(-0.16, -0.60, 0.05)
+        // The arm nearer the viewer rests along the body, the far one is flung out.
+        p.armL = ArmTarget(0.85, 0.35, -0.05)
+        p.armR = ArmTarget(0.22, -0.86, 0.22)
+        return tip > 0 ? p : p.withArmsSwapped
+    }
+
+    static let getUpLength: Float = 2.15
+
+    private func getUp() -> Pose {
+        let sit = sitting(), crouch = crouching()
+        let c = clock
+        if c < 0.55 { return lyingDown().mixed(sit, smooth(c / 0.55)) }
+        if c < 1.05 { return sit }
+        if c < 1.50 { return sit.mixed(crouch, smooth((c - 1.05) / 0.45)) }
+        return crouch.mixed(shakeItOff(), smooth((c - 1.50) / 0.50))
+    }
+
+    private func sitting() -> Pose {
+        var p = Pose()
+        let turn = Quat.turn(yaw: tip * 48)
+        p.hipsPosition = V3(0, 0.145, 0)
+        p.hips = turn * .turn(pitch: -10)
+        p.spine = .turn(pitch: 14)
+        p.chest = .turn(pitch: 8)
+        p.head = .turn(pitch: 8, yaw: -tip * 18, roll: 14 * sin(clock * 7))
+        for (side, reach) in [(Float(1), Float(0.46)), (-1, 0.58)] {
+            let at = V3(0, 0, 0) + turn.act(V3(side * 0.13, 0, reach))
+            let foot = FootTarget(position: V3(at.x, Skeleton.ankleHeight, at.z), rotation: turn)
+            if side > 0 { p.footL = foot } else { p.footR = foot }
+        }
+        // One hand on the floor, the other rubbing a sore head.
+        p.armL = ArmTarget(0.30, -0.86, -0.25)
+        p.armR = ArmTarget(0.14, 0.60 + 0.03 * sin(clock * 16), 0.16, elbow: V3(1, -0.2, 0.3))
+        return tip > 0 ? p : p.withArmsSwapped
+    }
+
+    private func crouching() -> Pose {
+        var p = Pose()
+        let turn = Quat.turn(yaw: tip * 22)
+        p.hipsPosition = V3(0, 0.46, -0.10)
+        p.hips = turn * .turn(pitch: 34)
+        p.spine = .turn(pitch: 16)
+        p.head = .turn(pitch: -34, roll: 6 * sin(clock * 8))
+        p.footL = FootTarget(position: V3(0.15, Skeleton.ankleHeight, 0.02), rotation: .turn(yaw: 18 + tip * 14))
+        p.footR = FootTarget(position: V3(-0.15, Skeleton.ankleHeight, 0.02), rotation: .turn(yaw: -18 + tip * 14))
+        p.armL = ArmTarget(0.14, -0.62, 0.34, elbow: V3(1, 0, -0.4))
+        p.armR = p.armL
+        return p
+    }
+
+    private func shakeItOff() -> Pose {
+        var p = idle()
+        p.hipsPosition.y = 0.81
+        p.head = .turn(yaw: 26 * sin((clock - 1.5) * 24) * max(0, 1 - (clock - 1.5) / 0.65))
+        p.armL = ArmTarget(0.32, -0.80, 0.16)
+        p.armR = p.armL
+        p.spin = facing
+        return p
+    }
+}
+
+private extension Pose {
+    var withArmsSwapped: Pose { var p = self; p.armL = armR; p.armR = armL; return p }
+}

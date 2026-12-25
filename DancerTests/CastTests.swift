@@ -1,0 +1,154 @@
+import AppKit
+import SceneKit
+import Testing
+import simd
+@testable import Dancer
+
+/// The realistic people who come with Dancer, and what is done to make downloads like them usable.
+@MainActor
+@Suite struct CastTests {
+    /// Where every point of the model's skin is right now.
+    private func skin(_ root: SCNNode, _ use: (_ point: V3, _ bone: SCNNode) -> Void) {
+        for node in root.childNodes(passingTest: { n, _ in n.skinner != nil }) {
+            guard let s = node.skinner, let shape = (node.geometry ?? s.baseGeometry).flatMap({ MeshShape($0, place: matrix_identity_float4x4) }) else { continue }
+            let places = zip(s.bones, s.boneInverseBindTransforms!).map { bone, inverse in
+                root.simdConvertTransform(matrix_identity_float4x4, from: bone) * simd_float4x4(inverse.scnMatrix4Value) * simd_float4x4(s.baseGeometryBindTransform)
+            }
+            let ws = s.boneWeights, js = s.boneIndices
+            ws.data.withUnsafeBytes { w in js.data.withUnsafeBytes { j in
+                for (i, p) in shape.points.enumerated() {
+                    var at = V3.zero, total: Float = 0, best = (bone: 0, weight: Float(0))
+                    for k in 0..<min(ws.componentsPerVector, js.componentsPerVector) {
+                        let v = w.loadUnaligned(fromByteOffset: ws.dataOffset + i * ws.dataStride + k * 4, as: Float.self), o = js.dataOffset + i * js.dataStride + k * js.bytesPerComponent
+                        let b = js.bytesPerComponent == 1 ? Int(j[o]) : Int(j.loadUnaligned(fromByteOffset: o, as: UInt16.self))
+                        guard v > 0 else { continue }
+                        let q = places[b] * SIMD4(p, 1)
+                        at += V3(q.x, q.y, q.z) * v; total += v
+                        if v > best.weight { best = (b, v) }
+                    }
+                    if total > 0 { use(at / total, s.bones[best.bone]) }
+                }
+            } }
+        }
+    }
+
+    @Test(arguments: CharacterSpec.realistic.map(\.id))
+    func everyoneInTheCastDances(id: String) async throws {
+        let spec = try #require(CharacterSpec.realistic.first { $0.id == id })
+        guard case let .model(model) = spec.look else { Issue.record("not a model"); return }
+        #expect(model.isBuiltIn && NSImage(contentsOf: model.thumbnail) != nil)
+        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
+        #expect(!rig.root.childNodes(passingTest: { n, _ in n.skinner != nil }).isEmpty)
+        for move in Move.allCases { for i in 0..<8 {
+            rig.apply(move.pose(beat: Double(i) * 0.37, energy: 0.8), expression: .happy, squash: 0, dt: 0)
+            for (joint, slack) in [(Joint.footL, Float(0.02)), (.footR, 0.02), (.shinL, 0.02), (.handL, 0.05), (.handR, 0.05), (.head, 0.05)] {
+                let gap = distance(rig.root.simdConvertPosition(.zero, from: joints[joint]!), rig.solved[joint])
+                #expect(gap < slack, "\(id) \(move) \(joint) is \(gap) m off")
+            }
+        } }
+        // Standing: heel and ball of both feet on the floor, nothing under it, nothing left behind.
+        rig.apply(.standing, expression: .neutral, squash: 0, dt: 0)
+        for foot in [Joint.footL, .footR] {
+            var points: [V3] = []
+            skin(rig.root) { p, bone in if sequence(first: bone, next: \.parent).contains(where: { $0 === joints[foot]! }) { points.append(p) } }
+            let ankle = rig.solved[foot], out = rig.solved.rotation[foot.rawValue].act(V3(0, 0, 1)), along = points.map { dot($0 - ankle, normalize(V3(out.x, 0, out.z))) }
+            let near = try #require(along.min()), far = try #require(along.max())
+            let heel = zip(points, along).filter { $1 < near + 0.3 * (far - near) }.map(\.0.y).min()!, ball = zip(points, along).filter { $1 > near + 0.55 * (far - near) }.map(\.0.y).min()!
+            #expect(abs(heel) < 0.03 && abs(ball) < 0.03, "\(id) \(foot): heel \(heel), ball \(ball)")
+        }
+        // In a stretch, every point stays with the bone it belongs to.
+        rig.apply(Move.handsUp.pose(beat: 1.25, energy: 1), expression: .neutral, squash: 0, dt: 0)
+        let hands = [Joint.handL, .handR].map { (joints[$0]!, rig.solved[$0]) }
+        var furthest: Float = 0, count = 0
+        skin(rig.root) { p, bone in
+            for (hand, at) in hands where sequence(first: bone, next: \.parent).contains(where: { $0 === hand }) { furthest = max(furthest, distance(p, at)); count += 1 }
+        }
+        #expect(count > 100 && furthest < 0.28, "\(id): \(count) points up to \(furthest) m from the wrist")
+    }
+
+    @Test(arguments: CharacterSpec.realistic.map(\.id), [Joint.head, .chest, .handL, .footR])
+    func everyoneInTheCastAnswersATouch(id: String, joint: Joint) async throws {
+        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
+        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
+        var sim = BodySim(skeleton: rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(700, 0), seed: 2), calm = sim, most: Float = 0
+        for f in 0..<110 {
+            if f == 10 { sim.poke(joint, at: sim.screenPoint(rig.skeleton.solve(sim.pose)[joint])) }
+            sim.step(1 / 60, .init()); calm.step(1 / 60, .init())
+            guard f % 6 == 0 else { continue }
+            var places: [[Joint: V3]] = []
+            for s in [calm, sim] {
+                rig.apply(s.pose, expression: s.expression, squash: 0, dt: 0)
+                places.append(joints.mapValues { rig.root.simdConvertPosition(.zero, from: $0) })
+            }
+            most = max(most, places[0].map { distance($0.value, places[1][$0.key]!) }.max()!)
+        }
+        #expect(most > 0.05, "\(id) only moved \(most) m")
+    }
+
+    @Test func aBodyThatLostItsSkeletonLinkGetsItBack() throws {
+        let scene = MixamoFixture.scene(), body = scene.rootNode.childNode(withName: "Body", recursively: true)!
+        body.skinner = nil
+        SkinBuilder.attach(scene)
+        #expect(body.skinner != nil)
+        let rig = try ModelRig(scene: scene), joints = try ModelRig.bones(in: rig.root)
+        for move in [Move.handsUp, .airGuitar, .vogue, .runningMan] {
+            rig.apply(move.pose(beat: 1.25, energy: 1), expression: .neutral, squash: 0, dt: 0)
+            var worst: Float = 0, count = 0
+            skin(rig.root) { p, bone in
+                // Nothing may be torn off: each point is within reach of its own bone.
+                worst = max(worst, distance(p, rig.root.simdConvertPosition(.zero, from: bone))); count += 1
+            }
+            #expect(count > 1000 && worst < 0.55, "\(move): \(worst) m")
+            #expect(distance(rig.root.simdConvertPosition(.zero, from: joints[.handL]!), rig.solved[.handL]) < 0.05)
+        }
+        // A skin that is already there is left alone.
+        let whole = MixamoFixture.scene(), before = whole.rootNode.childNode(withName: "Body", recursively: true)!.skinner
+        SkinBuilder.attach(whole)
+        #expect(whole.rootNode.childNode(withName: "Body", recursively: true)!.skinner === before)
+        // So is a mesh without a person's skeleton.
+        let chair = SCNScene(), box = SCNNode(geometry: SCNBox(width: 1, height: 1, length: 1, chamferRadius: 0))
+        chair.rootNode.addChildNode(box)
+        SkinBuilder.attach(chair)
+        #expect(box.skinner == nil)
+    }
+
+    @Test func backgroundsAreFilledInButSwatchesAreLeftAlone() throws {
+        let side = 512, space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        c.setFillColor(CGColor(srgbRed: 0.8, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 128, y: 128, width: 256, height: 256))
+        let picture = c.makeImage()!
+        func square(_ a: Float, _ b: Float) -> [SIMD2<Float>] { [SIMD2(a, a), SIMD2(b, a), SIMD2(b, b), SIMD2(a, a), SIMD2(b, b), SIMD2(a, b)] }
+        let filled = try #require(TexturePadding.fill(picture, triangles: square(0.25, 0.75)))
+        let bytes = [UInt8](filled.dataProvider!.data! as Data), corner = (100 * filled.bytesPerRow) + 100 * 4
+        #expect(bytes[corner] > 180 && bytes[corner + 1] < 25 && bytes[corner + 2] < 25)
+        // Whole parts that take their colour from one dot: spreading colours would change it.
+        let dots = (0..<40).flatMap { i in [SIMD2<Float>](repeating: SIMD2(Float(i) / 80 + 0.01, 0.1), count: 3) }
+        #expect(TexturePadding.fill(picture, triangles: square(0.25, 0.75) + dots) == nil)
+    }
+
+    @Test func opensRarDownloads() throws {
+        let fm = FileManager.default, source = URL.cachesDirectory.appending(path: "DancerTests/\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? fm.removeItem(at: source) }
+        let inner = source.appending(path: "in/Some Person/3D File"), library = source.appending(path: "library")
+        try fm.createDirectory(at: inner, withIntermediateDirectories: true)
+        // macOS can't make a real .rar. The unpacker goes by content, so this takes the same road.
+        func pack(_ name: String) throws -> URL {
+            let file = source.appending(path: name), p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/bsdtar")
+            p.arguments = ["-cf", file.path, "-C", source.appending(path: "in").path, "."]
+            try p.run(); p.waitUntilExit()
+            return file
+        }
+        try Data([1]).write(to: inner.appending(path: "a.fbx"))
+        let useless = try pack("only fbx.rar")
+        #expect(throws: ModelLibrary.Failure.fbx) { try ModelLibrary.copyIn(useless, to: library) }
+        try Data([1, 2, 3]).write(to: inner.appending(path: "GLB.glb"))
+        let model = try ModelLibrary.copyIn(try pack("High-Quality+Person.rar"), to: library)
+        #expect(model.name == "High Quality Person" && !model.isBuiltIn)
+        #expect(try Data(contentsOf: library.appending(path: "\(model.id)/model.glb")) == Data([1, 2, 3]))
+        let broken = source.appending(path: "broken.rar")
+        try Data("not an archive".utf8).write(to: broken)
+        #expect(throws: ModelLibrary.Failure.badArchive) { try ModelLibrary.copyIn(broken, to: library) }
+    }
+}

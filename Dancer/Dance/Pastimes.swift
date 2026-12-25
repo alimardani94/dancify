@@ -1,0 +1,584 @@
+import Foundation
+import simd
+
+/// What dancers do with themselves while no music is playing.
+enum Pastime: Equatable, Sendable {
+    case yawn, stretch
+    /// Fetches a chair, sits, and nods off a little.
+    case sit
+    /// A real brawl, with knockdowns and a clear winner. `side` 0 stands on the left.
+    case fight(side: Int, wins: Bool)
+    /// Things the viewer asks for.
+    case highFive, wave, bow, perform(Move)
+
+    struct Frame: Sendable {
+        var pose = Pose()
+        var expression = Expression.neutral
+        /// 0…1, how far the chair has been pulled up.
+        var chair: Float = 0
+    }
+
+    var length: Float {
+        switch self {
+        case .yawn: 4.6
+        case .stretch: 6.4
+        case .sit: 21
+        case .fight: Self.fightLength
+        case .highFive: 2.6
+        case .wave: 2.4
+        case .bow: 3.0
+        case .perform: 8.2
+        }
+    }
+
+    func frame(_ t: Float) -> Frame {
+        switch self {
+        case .yawn: Self.yawn(t)
+        case .stretch: Self.stretch(t)
+        case .sit: Self.sit(t, length)
+        case let .fight(_, wins): Self.fight(t, wins)
+        case .highFive: Self.highFive(t)
+        case .wave: Self.wave(t)
+        case .bow: Self.bow(t)
+        case let .perform(move): Self.perform(move, t, length)
+        }
+    }
+
+    /// Rises around `from`, falls around `to`.
+    private static func span(_ t: Float, _ from: Float, _ to: Float, ease: Float = 0.6) -> Float {
+        smooth((t - from) / ease) - smooth((t - to) / ease)
+    }
+    private static func foot(_ x: Float, _ lift: Float = 0, _ z: Float = 0, yaw: Float = 0, pitch: Float = 0) -> FootTarget {
+        FootTarget(position: V3(x, Skeleton.ankleHeight + lift, z), rotation: .turn(pitch: pitch, yaw: yaw))
+    }
+
+    private static func standing(_ t: Float) -> Pose {
+        var p = Pose()
+        let sway = sin(t * 0.8), breath = sin(t * 1.9)
+        p.hipsPosition = V3(0.022 * sway, 0.820 + 0.004 * breath, 0)
+        p.hips = .turn(roll: 2.5 * sway)
+        p.spine = .turn(pitch: 1.5 * breath, roll: -2.5 * sway)
+        return p
+    }
+
+    private static let handOnMouth = ArmTarget(-0.31, 0.24, 0.46, elbow: V3(0.9, -0.7, 0))
+
+    private static func yawn(_ t: Float) -> Frame {
+        var f = Frame(pose: standing(t))
+        let k = span(t, 0.3, 3.3, ease: 1), wide = span(t, 1.0, 2.9, ease: 0.5)
+        f.pose.hipsPosition.y += 0.012 * wide
+        f.pose.spine = f.pose.spine * .turn(pitch: -7 * k)
+        f.pose.chest = .turn(pitch: -9 * k, roll: 5 * wide)
+        f.pose.head = .turn(pitch: -12 * wide + 6 * span(t, 3.2, 4.0), roll: -6 * k)
+        f.pose.armR = f.pose.armR.mixed(handOnMouth, k)
+        f.pose.armL = f.pose.armL.mixed(ArmTarget(0.42, 0.80, -0.05, elbow: V3(1, 0, -0.3)), smooth(k * 1.1 - 0.1) * (0.7 + 0.3 * wide))
+        if wide > 0.4 { f.expression = .yawning }
+        return f
+    }
+
+    private static func stretch(_ t: Float) -> Frame {
+        var f = Frame(pose: standing(t))
+        let up = span(t, 0.2, 4.0, ease: 0.9)
+        let bend = sin((t - 1.1) * 2 * .pi / 3.0) * span(t, 1.1, 3.7, ease: 0.4)
+        f.pose.hipsPosition.x += -0.05 * bend
+        f.pose.hipsPosition.y += 0.015 * up
+        f.pose.hips = .turn(roll: 4 * bend)
+        f.pose.spine = .turn(pitch: -4 * up, roll: 11 * bend)
+        f.pose.chest = .turn(pitch: -5 * up, roll: 13 * bend)
+        f.pose.head = .turn(pitch: -8 * up, roll: 6 * bend)
+        f.pose.footL = foot(0.14, 0, 0, yaw: 14)
+        f.pose.footR = foot(-0.14, 0, 0, yaw: -14)
+        let high = ArmTarget(-0.16, 0.95, 0.02, elbow: V3(1, 0.1, -0.2))
+        f.pose.armL = f.pose.armL.mixed(high, up)
+        f.pose.armR = f.pose.armR.mixed(high, up)
+        // Then loosen the shoulders.
+        let loose = span(t, 4.7, 5.8, ease: 0.3)
+        f.pose.chest = f.pose.chest * .turn(yaw: 7 * loose * sin(t * 11))
+        f.pose.armL.hand += V3(0.05, 0.05 * sin(t * 22), 0) * loose
+        f.pose.armR.hand += V3(0.05, -0.05 * sin(t * 22), 0) * loose
+        if up > 0.9 { f.expression = .happy }
+        return f
+    }
+
+    /// Hips on the seat, in the reference body; the chair is built to match.
+    static let seat = V3(0, 0.50, -0.15)
+
+    private static func sit(_ t: Float, _ length: Float) -> Frame {
+        var f = Frame(pose: standing(t))
+        f.chair = span(t, 0.25, length - 0.75, ease: 0.7)
+        // Reach back for the chair, both when fetching it and when putting it away.
+        let reach = span(t, 0.1, 0.8, ease: 0.35) + span(t, length - 0.95, length - 0.35, ease: 0.3)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(0.30, -0.72, -0.42, elbow: V3(0.4, 0, -1)), reach)
+        f.pose.chest = .turn(yaw: -16 * reach)
+        f.pose.head = .turn(pitch: 8 * reach, yaw: -30 * reach)
+
+        let from: Float = 1.1, to = length - 1.9
+        let down = span(t, from, to, ease: 0.85)
+        let folding = 4 * down * (1 - down)
+        var s = Pose()
+        s.hipsPosition = seat
+        s.hips = .turn(pitch: -5)
+        s.spine = .turn(pitch: 6)
+        s.chest = .turn(pitch: 2 + 1.2 * sin(t * 1.9))
+        s.armL = ArmTarget(-0.02, -0.70, 0.53, elbow: V3(1, -0.2, -0.3))
+        s.armR = s.armL
+        s.footL = foot(0.13, 0, 0.21, yaw: 10)
+        s.footR = foot(-0.13, 0, 0.21, yaw: -10)
+        // Taps a foot, has a look around, yawns, then nods off and jolts awake.
+        let bored = span(t, 2.4, 6.6), tap = max(0, sin(t * 7)) * bored
+        s.footR.rotation = .turn(pitch: -15 * tap, yaw: -10)
+        s.head = .turn(pitch: 2, yaw: 26 * sin((t - 2.4) * 1.1) * bored)
+        let yawn = span(t, 7.2, 10.0, ease: 0.7)
+        s.chest = s.chest * .turn(pitch: -9 * yawn)
+        s.head = s.head * .turn(pitch: -13 * yawn)
+        s.armR = s.armR.mixed(handOnMouth, yawn)
+        let jolt: Float = 15.6, sleepy = smooth((t - 11.2) / 3.4) * (1 - smooth((t - jolt) / 0.22))
+        s.head = s.head * .turn(pitch: 34 * sleepy + 3 * sleepy * sin(t * 1.6), roll: 12 * sleepy)
+        s.chest = s.chest * .turn(pitch: 12 * sleepy)
+        s.hipsPosition.y += 0.018 * span(t, jolt, jolt + 0.25, ease: 0.15)
+        s.head = s.head * .turn(yaw: 24 * sin((t - jolt) * 9) * span(t, jolt + 0.1, jolt + 0.9, ease: 0.3))
+
+        f.pose = f.pose.mixed(s, down)
+        f.pose.spine = f.pose.spine * .turn(pitch: 26 * folding)      // lean forward to balance
+        f.pose.head = f.pose.head * .turn(pitch: -14 * folding)
+        if yawn > 0.7 { f.expression = .yawning } else if sleepy > 0.55 { f.expression = .asleep } else if t > jolt, t < jolt + 1 { f.expression = .scared }
+        return f
+    }
+
+    // MARK: Fight
+
+    enum Punch: Sendable { case straight, hook, gut, cross, kick, haymaker, uppercut }
+    struct Blow: Sendable {
+        /// When it lands, in seconds.
+        let at: Float
+        let byWinner: Bool
+        let kind: Punch
+        var lands = true
+        /// How hard it shakes whoever takes it.
+        var force: Float { kind == .uppercut || kind == .haymaker ? 5 : kind == .kick ? 3.5 : 2.2 }
+    }
+    /// Trading blows, a comeback, then the one that ends it. No blood; it all shows in the bodies.
+    static let blows: [Blow] = [
+        Blow(at: 1.20, byWinner: true, kind: .straight), Blow(at: 1.58, byWinner: true, kind: .hook),
+        Blow(at: 2.55, byWinner: false, kind: .gut), Blow(at: 2.98, byWinner: false, kind: .cross),
+        Blow(at: 4.10, byWinner: true, kind: .kick),
+        Blow(at: 5.75, byWinner: false, kind: .haymaker),
+        Blow(at: 9.30, byWinner: false, kind: .haymaker, lands: false), Blow(at: 9.78, byWinner: true, kind: .gut),
+        Blow(at: 10.22, byWinner: true, kind: .uppercut),
+    ]
+    /// When each of them is knocked off their feet, and when they start to get up again.
+    static func knockdown(wins: Bool) -> (at: Float, up: Float) { wins ? (5.75, 7.0) : (10.22, 13.2) }
+    static let flight: Float = 0.46
+    /// How far a knockdown throws them along the floor, in metres of the reference body. The one who gets up to win steps back in.
+    static func thrown(_ t: Float, wins: Bool) -> Float {
+        let down = knockdown(wins: wins)
+        return 0.55 * (smooth((t - down.at) / (flight + 0.25)) - (wins ? smooth((t - down.up - 1.35) / 0.95) : 0))
+    }
+
+    private static func whip(_ t: Float, _ at: Float, _ out: Float = 0.13, _ back: Float = 0.30) -> Float { smooth((t - at + out) / out) - smooth((t - at - 0.05) / back) }
+    private static func jerk(_ t: Float, _ at: Float, _ settle: Float) -> Float { smooth((t - at) / 0.09) * (1 - smooth((t - at - 0.10) / settle)) }
+
+    private static func fight(_ t: Float, _ wins: Bool) -> Frame {
+        var f = Frame()
+        let bounce = sin(t * 13 + (wins ? 0 : 1.7)), down = knockdown(wins: wins)
+        // Fists up, light on the feet, breathing harder as it goes on.
+        var p = Pose()
+        p.hipsPosition = V3(0, 0.775 + 0.014 * bounce, 0)
+        p.spine = .turn(pitch: 10 + 2 * sin(t * 6))
+        p.chest = .turn(yaw: 18 + 3 * bounce)
+        p.head = .turn(pitch: -5, yaw: -15)
+        p.footL = foot(0.10, 0.014 * max(0, bounce), -0.15, yaw: 26, pitch: 12)
+        p.footR = foot(-0.10, 0.014 * max(0, -bounce), 0.15, yaw: -4)
+        p.armL = ArmTarget(-0.08, 0.06 + 0.03 * bounce, 0.44, elbow: V3(0.5, -1, 0))
+        p.armR = ArmTarget(-0.02, 0.10 - 0.03 * bounce, 0.54, elbow: V3(0.5, -1, 0))
+
+        /// How far they have been driven back, or have thrown themselves forward.
+        func ground(_ t: Float) -> Float {
+            blows.reduce(0) { z, b in
+                if b.byWinner == wins { return z + (b.kind == .kick ? 0.05 : 0.15) * (smooth((t - b.at + 0.22) / 0.2) - smooth((t - b.at - 0.15) / 0.4)) }
+                guard b.lands else { return z }
+                let far: Float = switch b.kind { case .kick: 0.44; case .cross: 0.20; case .gut: 0.10; default: 0.07 }
+                return z - far * (smooth((t - b.at) / 0.24) - smooth((t - b.at - 0.42) / 0.62))
+            }
+        }
+        for b in blows {
+            if b.byWinner == wins { p = strike(p, b, t) } else if b.lands { p = take(p, b, t) } else {
+                // Ducks right under it.
+                let duck = whip(t, b.at - 0.02, 0.22, 0.32)
+                p.hipsPosition.y -= 0.26 * duck
+                p.spine = p.spine * .turn(pitch: 26 * duck)
+                p.head = p.head * .turn(pitch: -18 * duck)
+            }
+        }
+        // The feet follow in quick steps, one after the other.
+        p.hipsPosition.z += ground(t)
+        for (foot, late) in [(\Pose.footL, Float(0.05)), (\Pose.footR, 0.12)] {
+            let z = ground(t - late)
+            p[keyPath: foot].position.z += z
+            p[keyPath: foot].position.y += min(0.10, abs(ground(t - late + 0.05) - ground(t - late - 0.05)) * 1.1)
+        }
+
+        // Walks it off in opposite moods.
+        var after = standing(t)
+        if wins {
+            let pump = 0.10 * sin(t * 9)
+            let arms = span(t, 11.2, 14.3, ease: 0.45)
+            after.armL = after.armL.mixed(ArmTarget(0.30, 0.90 + pump, 0.10, elbow: V3(1, -0.2, 0)), arms)
+            after.armR = after.armR.mixed(ArmTarget(0.30, 0.90 - pump, 0.10, elbow: V3(1, -0.2, 0)), arms)
+            after.hipsPosition.y += 0.012 * sin(t * 18) * arms
+            after.head = .turn(pitch: -12 * arms)
+            after.spine = .turn(pitch: -5 * arms)
+            p = p.mixed(after, smooth((t - 10.7) / 0.6))
+        } else {
+            let sway = sin(t * 4.5)
+            after.spine = .turn(pitch: 14, roll: 6 * sway)
+            after.head = .turn(pitch: 16, roll: 9 * sway)
+            after.armL = after.armL.mixed(ArmTarget(-0.05, -0.36, 0.38, elbow: V3(1, -0.4, -0.2)), 0.9)
+            p = p.mixed(after, smooth((t - 12) / 0.5))
+        }
+        p = p.mixed(standing(t), smooth((t - fightLength + 0.6) / 0.6))
+        p = floored(p, t, down.at, down.up, lift: wins ? 0.10 : 0.24)
+        f.pose = p
+
+        let isDown = t > down.at + 0.05 && t < down.up + 1.5
+        let isHurt = blows.contains { $0.byWinner != wins && $0.lands && t > $0.at && t < $0.at + 0.45 }
+        let isDucking = blows.contains { $0.byWinner != wins && !$0.lands && abs(t - $0.at) < 0.25 }
+        f.expression = isDown ? .dizzy : isHurt || isDucking ? .scared : wins && t > 11 ? .happy : .neutral
+        return f
+    }
+    private static let fightLength: Float = 16.2
+
+    private static func strike(_ from: Pose, _ b: Blow, _ t: Float) -> Pose {
+        guard t > b.at - 0.8, t < b.at + 0.9 else { return from }
+        var p = from
+        // Draw back, then let go.
+        let swing: Float = b.kind == .haymaker ? 0.26 : b.kind == .uppercut ? 0.20 : 0.13
+        let wind = smooth((t - b.at + swing + (b.kind == .haymaker ? 0.42 : 0.24)) / 0.24) * (1 - smooth((t - b.at + swing * 0.55) / (swing * 1.4))), hit = whip(t, b.at, swing)
+        switch b.kind {
+        case .straight:
+            p.armR = p.armR.mixed(ArmTarget(-0.10, 0.20, 0.98, elbow: V3(0.6, -0.8, 0)), hit)
+            p.chest = p.chest * .turn(yaw: -10 * wind + 24 * hit)
+        case .hook:
+            p.armL = p.armL.mixed(ArmTarget(0.50, 0.10, 0.15, elbow: V3(1, 0, -0.4)), wind).mixed(ArmTarget(-0.28, 0.22, 0.90, elbow: V3(1, 0.2, 0)), hit)
+            p.chest = p.chest * .turn(yaw: 16 * wind - 52 * hit)
+        case .gut:
+            p.armR = p.armR.mixed(ArmTarget(0.15, -0.45, -0.05, elbow: V3(0.6, -0.4, -1)), wind).mixed(ArmTarget(-0.08, -0.34, 0.92, elbow: V3(0.8, -0.6, 0)), hit)
+            p.chest = p.chest * .turn(pitch: 8 * hit, yaw: -14 * wind + 26 * hit)
+            p.hipsPosition.y -= 0.09 * hit
+        case .cross:
+            p.armL = p.armL.mixed(ArmTarget(0.25, 0.05, -0.05, elbow: V3(1, -0.2, -0.8)), wind).mixed(ArmTarget(-0.22, 0.24, 0.96, elbow: V3(0.9, -0.2, 0)), hit)
+            p.chest = p.chest * .turn(yaw: 14 * wind - 56 * hit)
+        case .kick:
+            let lifted = smooth((t - b.at + 0.36) / 0.22) - smooth((t - b.at - 0.16) / 0.34)
+            var k = p
+            k.footR = FootTarget(position: V3(-0.07, 0.62, 0.30), rotation: .turn(pitch: -10))
+            k.footR = k.footR.mixed(FootTarget(position: V3(-0.03, 0.98, 0.82), rotation: .turn(pitch: -62)), hit)
+            k.spine = .turn(pitch: -4 - 20 * hit)
+            k.hipsPosition.y = 0.80
+            k.armL = ArmTarget(0.40, -0.20, 0.35, elbow: V3(1, -0.4, 0))
+            k.armR = ArmTarget(0.45, -0.50, -0.20, elbow: V3(1, -0.2, -0.6))
+            p = p.mixed(k, lifted)
+        case .haymaker:
+            p.armR = p.armR.mixed(ArmTarget(0.60, 0.35, -0.55, elbow: V3(1, 0.1, -0.5)), wind).mixed(ArmTarget(-0.34, 0.20, 0.92, elbow: V3(1, 0.2, 0)), hit)
+            p.chest = p.chest * .turn(yaw: -44 * wind + 46 * hit)
+            p.spine = p.spine * .turn(pitch: -6 * wind + 14 * hit)
+        case .uppercut:
+            p.armR = p.armR.mixed(ArmTarget(0.12, -0.72, 0.15, elbow: V3(0.6, -0.2, -1)), wind).mixed(ArmTarget(-0.14, 0.74, 0.62, elbow: V3(0.7, -0.6, 0)), hit)
+            p.hipsPosition.y += -0.16 * wind + 0.05 * hit
+            p.chest = p.chest * .turn(pitch: 10 * wind - 14 * hit, yaw: -12 * wind + 26 * hit)
+        }
+        return p
+    }
+
+    private static func take(_ from: Pose, _ b: Blow, _ t: Float) -> Pose {
+        guard t > b.at, t < b.at + 1.3 else { return from }
+        var p = from
+        let snap = jerk(t, b.at, 0.36), reel = jerk(t, b.at, 0.8)
+        func arms(_ to: ArmTarget, _ k: Float) { p.armL = p.armL.mixed(to, k); p.armR = p.armR.mixed(to, k) }
+        switch b.kind {
+        case .straight:
+            p.head = p.head * .turn(pitch: -36 * snap, roll: 8 * snap)
+            p.chest = p.chest * .turn(pitch: -12 * snap)
+            arms(ArmTarget(0.20, -0.20, 0.50, elbow: V3(0.8, -0.8, 0)), 0.6 * reel)
+        case .hook, .cross:
+            let way: Float = b.kind == .hook ? -1 : 1
+            p.head = p.head * .turn(pitch: -12 * snap, yaw: way * 48 * snap, roll: way * 20 * snap)
+            p.chest = p.chest * .turn(yaw: way * 26 * snap, roll: way * 10 * snap)
+            p.spine = p.spine * .turn(pitch: -10 * reel)
+            arms(ArmTarget(0.52, -0.35, 0.28, elbow: V3(1, -0.5, -0.2)), 0.8 * reel)
+        case .gut:
+            // Doubles over.
+            p.spine = p.spine * .turn(pitch: 30 * reel)
+            p.chest = p.chest * .turn(pitch: 20 * reel)
+            p.head = p.head * .turn(pitch: 12 * snap)
+            p.hipsPosition.z -= 0.08 * reel
+            p.hipsPosition.y -= 0.07 * reel
+            arms(ArmTarget(-0.16, -0.40, 0.36, elbow: V3(1, -0.4, -0.2)), reel)
+        case .kick:
+            p.spine = p.spine * .turn(pitch: 30 * snap - 18 * reel)
+            p.head = p.head * .turn(pitch: 26 * snap - 10 * reel)
+            arms(ArmTarget(0.50, 0.05 + 0.2 * sin(t * 16), 0.60, elbow: V3(1, -0.4, 0)), reel)
+        case .haymaker, .uppercut: break       // straight to the floor
+        }
+        return p
+    }
+
+    /// Thrown off their feet onto their back, a bounce, and later up again by way of sitting and crouching.
+    private static func floored(_ standing: Pose, _ t: Float, _ at: Float, _ up: Float, lift: Float) -> Pose {
+        guard t > at, t < up + 2.2 else { return standing }
+        let k = min(1, (t - at) / flight), tip = -90 * pow(k, 1.35) - 16 * sin(.pi * k), landed = t - at - flight
+        func laid(_ pitch: Float, _ hips: V3, spread: Float) -> Pose {
+            var p = Pose()
+            let q = Quat.turn(pitch: pitch)
+            p.hipsPosition = hips
+            p.hips = q
+            for (foot, x, y, z) in [(\Pose.footL, Float(0.12), Float(-0.70), Float(0.02)), (\Pose.footR, -0.13, -0.60, 0.10)] {
+                var a = hips + q.act(V3(x + (x > 0 ? 1 : -1) * 0.07 * spread, y, z))
+                a.y = max(a.y, 0.075)
+                p[keyPath: foot] = FootTarget(position: a, rotation: q)
+            }
+            return p
+        }
+        let hop = landed > 0 && landed < 0.42 ? 0.10 * sin(.pi * landed / 0.42) * (1 - landed / 0.42) : 0
+        let place = V3(0, 0.79 + (0.14 - 0.79) * k * k + lift * 4 * k * (1 - k) + hop, -0.06 * k)
+        var p = laid(tip, place, spread: k)
+        // The head whips back at the blow, and again when it hits the floor.
+        p.head = .turn(pitch: -34 * (1 - k) * smooth((t - at) / 0.07) + (landed > 0 ? 16 * exp(-9 * landed) : 0), yaw: landed > 0 ? 12 * sin(landed * 2) : 0)
+        p.spine = .turn(pitch: -14 * sin(.pi * k))
+        p.armL = ArmTarget(0.78, 0.30 + 0.35 * sin(.pi * k), 0.35 * (1 - k), elbow: V3(0.6, -0.4, -0.6))
+        p.armR = ArmTarget(0.60, -0.55 + 0.8 * sin(.pi * k), 0.06 + 0.34 * (1 - k), elbow: V3(0.6, -0.4, -0.6 + 0.9 * k))
+        p = standing.mixed(p, smooth((t - at) / 0.13))
+        guard t > up else { return p }
+
+        var sit = Pose()
+        sit.hipsPosition = V3(0, 0.145, -0.10)
+        sit.hips = .turn(pitch: -12)
+        sit.spine = .turn(pitch: 18)
+        sit.chest = .turn(pitch: 10)
+        sit.head = .turn(pitch: 14, roll: 12 * sin(t * 7))
+        sit.footL = foot(0.14, 0, 0.36, yaw: 10)
+        sit.footR = foot(-0.13, 0, 0.46, yaw: -8)
+        sit.armL = ArmTarget(0.30, -0.86, -0.25)
+        sit.armR = ArmTarget(0.14, 0.58 + 0.03 * sin(t * 16), 0.20, elbow: V3(1, -0.2, 0.3))
+        var crouch = Pose()
+        crouch.hipsPosition = V3(0, 0.46, -0.16)
+        crouch.hips = .turn(pitch: 36)
+        crouch.spine = .turn(pitch: 18)
+        crouch.head = .turn(pitch: -26)
+        crouch.footL = foot(0.13, 0, -0.10, yaw: 16)
+        crouch.footR = foot(-0.13, 0, 0.12, yaw: -10)
+        crouch.armL = ArmTarget(0.14, -0.62, 0.34, elbow: V3(1, 0, -0.4))
+        crouch.armR = crouch.armL
+        p = p.mixed(sit, smooth((t - up) / 0.6))
+        p = p.mixed(crouch, smooth((t - up - 0.85) / 0.55))
+        return p.mixed(standing, smooth((t - up - 1.5) / 0.65))
+    }
+
+    // MARK: For the viewer
+
+    private static func highFive(_ t: Float) -> Frame {
+        var f = Frame(pose: standing(t), expression: .happy)
+        let ready = span(t, 0.0, 1.5, ease: 0.35), slap = whip(t, 0.75, 0.14, 0.3), cheer = span(t, 1.3, 2.2, ease: 0.3)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(0.22, 0.80, 0.18, elbow: V3(1, -0.4, 0)), ready).mixed(ArmTarget(0.12, 0.52, 0.80, elbow: V3(1, -0.3, 0)), max(slap, 0))
+        f.pose.chest = .turn(yaw: -10 * ready + 24 * slap)
+        f.pose.spine = f.pose.spine * .turn(pitch: 8 * slap)
+        f.pose.hipsPosition.z += 0.05 * slap
+        f.pose.hipsPosition.y += 0.02 * ready - 0.03 * cheer * abs(sin(t * 9))
+        f.pose.armL = f.pose.armL.mixed(ArmTarget(0.12, 0.10, 0.42, elbow: V3(0.8, -0.9, 0)), cheer)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(0.12, 0.10, 0.42, elbow: V3(0.8, -0.9, 0)), cheer)
+        return f
+    }
+
+    private static func wave(_ t: Float) -> Frame {
+        var f = Frame(pose: standing(t), expression: .happy)
+        let k = span(t, 0.0, 2.0, ease: 0.4)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(0.36 + 0.17 * sin(t * 13), 0.78, 0.16, elbow: V3(1, -0.5, 0)), k)
+        f.pose.head = .turn(pitch: -3 * k, roll: -8 * k)
+        f.pose.chest = .turn(roll: 4 * k)
+        return f
+    }
+
+    private static func bow(_ t: Float) -> Frame {
+        var f = Frame(pose: standing(t), expression: .happy)
+        let open = span(t, 0.1, 0.7, ease: 0.4), k = span(t, 0.7, 2.2, ease: 0.7)
+        f.pose.hips = .turn(pitch: 34 * k)
+        f.pose.hipsPosition += V3(0, -0.03, -0.11) * k
+        f.pose.spine = .turn(pitch: 26 * k)
+        f.pose.head = .turn(pitch: 14 * k)
+        f.pose.armL = f.pose.armL.mixed(ArmTarget(0.80, 0.10, 0.20, elbow: V3(1, -0.3, 0)), open).mixed(ArmTarget(0.70, 0.20, -0.45, elbow: V3(1, 0, -0.5)), k)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(-0.20, -0.42, 0.42, elbow: V3(1, -0.3, -0.1)), max(open, k))
+        return f
+    }
+
+    private static func perform(_ move: Move, _ t: Float, _ length: Float) -> Frame {
+        let k = span(t, 0, length - 0.6, ease: 0.5)
+        return Frame(pose: standing(t).mixed(move.pose(beat: Double(t) * 1.95, energy: 0.8), k), expression: .happy)
+    }
+
+    // MARK: Walking
+
+    /// Distance covered by one full cycle, two steps, in the reference body.
+    static let stride: Float = 0.84
+
+    /// `phase` counts cycles. A planted foot moves back exactly as fast as the body goes forward.
+    static func walking(_ phase: Float, amount: Float) -> Pose {
+        func step(_ offset: Float, _ x: Float) -> FootTarget {
+            var u = phase + offset
+            u -= u.rounded(.down)
+            let half = 0.3 * stride * amount
+            if u < 0.6 {
+                let v = u / 0.6
+                return foot(x, 0.03 * smooth((v - 0.7) / 0.3) * amount, half * (1 - 2 * v),
+                            yaw: x > 0 ? 5 : -5, pitch: (-14 * (1 - smooth(v / 0.18)) + 24 * smooth((v - 0.7) / 0.3)) * amount)
+            }
+            let v = (u - 0.6) / 0.4
+            return foot(x, (0.03 * (1 - v) + 0.055 * sin(.pi * v)) * amount, half * (2 * smooth(v) - 1),
+                        yaw: x > 0 ? 5 : -5, pitch: (24 - 38 * smooth(v)) * amount)
+        }
+        var p = Pose()
+        let a = 2 * Float.pi * phase, s = cos(a)          // left foot in front at 0
+        p.hipsPosition = V3(0.018 * sin(a) * amount, 0.805 - 0.012 * cos(2 * a) * amount, 0.01)
+        p.hips = .turn(pitch: 2, yaw: -7 * s * amount, roll: 3 * sin(a) * amount)
+        p.spine = .turn(pitch: 3, roll: -2 * sin(a) * amount)
+        p.chest = .turn(yaw: 12 * s * amount)
+        p.head = .turn(yaw: -5 * s * amount)
+        p.footL = step(0, 0.075)
+        p.footR = step(0.5, -0.075)
+        p.armL = ArmTarget(0.16, -0.90, 0.10 - 0.34 * s * amount, elbow: V3(0.3, -0.3, -0.9))
+        p.armR = ArmTarget(0.16, -0.90, 0.10 + 0.34 * s * amount, elbow: V3(0.3, -0.3, -0.9))
+        return p
+    }
+}
+
+/// Decides who does what while the music is off, and brings pairs together for a fight.
+struct IdleDirector: Sendable {
+    struct Dancer: Sendable {
+        var id: String
+        /// Where they stand on screen, and how many points make a metre at their size.
+        var position: SIMD2<Double>
+        var pointsPerMetre: Double
+        /// On their feet with nothing to do.
+        var isFree: Bool
+        /// On their feet, dancing or not, without an errand.
+        var isStanding: Bool
+        var isFighting: Bool
+        /// On an errand given by this director.
+        var isBusy: Bool
+    }
+    enum Order: Equatable, Sendable { case walk(to: Double), start(Pastime), goHome, stop }
+
+    /// `isAsked`: the viewer wanted this one, so it goes on even while music plays.
+    private struct Pair { var a: String, b: String, isFighting = false, isAsked = false }
+
+    private var pair: Pair?
+    private var wait: [String: Double] = [:]
+    private var last: [String: Pastime] = [:]
+    private var untilFight: Double
+    private var random: SplitMix
+
+    init(seed: UInt64) {
+        random = SplitMix(state: seed)
+        untilFight = 4
+    }
+
+    /// Whether a fight the viewer asked for is under way.
+    var hasRequest: Bool { pair?.isAsked == true }
+
+    /// Call when music starts: everything is dropped, except what the viewer asked for.
+    mutating func reset() {
+        if !hasRequest { pair = nil }
+        wait = [:]
+        untilFight = 6
+    }
+
+    /// The viewer wants this one to fight: sends them and the nearest other dancer to meet in the middle.
+    mutating func fight(_ id: String, _ dancers: [Dancer]) -> [(id: String, order: Order)] {
+        guard pair == nil, let me = dancers.first(where: { $0.id == id }) else { return [] }
+        let rivals = dancers.filter { $0.id != id && ($0.isStanding || $0.isBusy) && abs($0.position.y - me.position.y) < 4 }
+        guard let rival = rivals.min(by: { abs($0.position.x - me.position.x) < abs($1.position.x - me.position.x) }) else { return [] }
+        let (a, b) = me.position.x <= rival.position.x ? (me, rival) : (rival, me)
+        pair = Pair(a: a.id, b: b.id, isAsked: true)
+        return meet(a, b)
+    }
+
+    private func meet(_ a: Dancer, _ b: Dancer) -> [(String, Order)] {
+        let middle = (a.position.x + b.position.x) / 2, gap = 0.36 * (a.pointsPerMetre + b.pointsPerMetre) / 2
+        return [(a.id, .walk(to: middle - gap)), (b.id, .walk(to: middle + gap))]
+    }
+
+    /// `isIdle` is false while music plays; then only a fight that was asked for goes on.
+    mutating func update(_ dt: Double, _ dancers: [Dancer], isIdle: Bool = true) -> [(id: String, order: Order)] {
+        var orders: [(String, Order)] = []
+        untilFight -= dt
+        let byID = Dictionary(uniqueKeysWithValues: dancers.map { ($0.id, $0) })
+
+        if let p = pair {
+            let a = byID[p.a], b = byID[p.b]
+            if let a, let b, a.isStanding || a.isBusy, b.isStanding || b.isBusy {
+                if p.isFighting, a.isFighting != b.isFighting {
+                    // Something came between them, and nobody boxes the air.
+                    orders.append((a.isFighting ? p.a : p.b, .stop))
+                } else if a.isStanding, b.isStanding {
+                    if !p.isFighting, abs(a.position.x - b.position.x) > 1.3 * a.pointsPerMetre {
+                        // One was stopped on the way.
+                        orders += [(p.a, .goHome), (p.b, .goHome)]
+                        pair = nil
+                    } else if p.isFighting {
+                        orders += [(p.a, .goHome), (p.b, .goHome)]
+                        pair = nil
+                        untilFight = .random(in: 14...30, using: &random)
+                    } else {
+                        // Both have arrived.
+                        let leftWins = Bool.random(using: &random)
+                        orders += [(p.a, .start(.fight(side: 0, wins: leftWins))), (p.b, .start(.fight(side: 1, wins: !leftWins)))]
+                        pair!.isFighting = true
+                    }
+                }
+            } else {
+                // One was picked up or sent home; the other gives up.
+                for d in [a, b] where d?.isBusy == true || d?.isStanding == true { orders.append((d!.id, .stop)); wait[d!.id] = 2 }
+                pair = nil
+            }
+        }
+
+        guard isIdle else { return orders }
+        let taken = Set([pair?.a, pair?.b].compactMap { $0 })
+        var free = dancers.filter { $0.isFree && !taken.contains($0.id) && !orders.map(\.0).contains($0.id) }
+        if pair == nil, untilFight <= 0, free.count >= 2 {
+            free.sort { $0.position.x < $1.position.x }
+            let neighbours = zip(free, free.dropFirst()).filter { a, b in
+                abs(a.position.y - b.position.y) < 4 && b.position.x - a.position.x < 8 * a.pointsPerMetre
+            }
+            if let (a, b) = neighbours.randomElement(using: &random) {
+                orders += meet(a, b)
+                pair = Pair(a: a.id, b: b.id)
+                free.removeAll { $0.id == a.id || $0.id == b.id }
+            }
+        }
+
+        // With a fight due, nobody settles into a chair while a neighbour is about to be free.
+        let isGathering = pair == nil && untilFight < 3 && dancers.count >= 2
+        for d in free {
+            let left = (wait[d.id] ?? .random(in: 1.5...6, using: &random)) - dt
+            wait[d.id] = left
+            guard left <= 0 else { continue }
+            let options: [Pastime] = (isGathering ? [.yawn, .stretch] : [.sit, .sit, .yawn, .stretch]).filter { $0 != last[d.id] }
+            let next = options.randomElement(using: &random)!
+            orders.append((d.id, .start(next)))
+            last[d.id] = next
+            wait[d.id] = .random(in: 2.5...9, using: &random)
+        }
+        return orders
+    }
+}
+
+private struct SplitMix: RandomNumberGenerator, Sendable {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
