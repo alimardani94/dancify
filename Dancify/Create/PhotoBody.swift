@@ -142,6 +142,8 @@ private struct Form {
     private var depth: [(low: Float, high: Float, nose: Float)] = []
     /// Where the outline is in the front and the back drawing, every couple of millimetres.
     private var rows: [(front: [ClosedRange<Float>], back: [ClosedRange<Float>])] = []
+    /// 1 when hair hangs down beside the face, 0 when the ears and cheeks are bare.
+    private var longHair: Float = 0
 
     init(_ front: PhotoBody.Front, back: CGImage, side: CGImage) throws {
         guard var back = Cutout(back) else { throw PhotoBody.Failure.noFigure(.back) }
@@ -189,6 +191,29 @@ private struct Form {
         for i in 0..<count {
             let y = min(max(Float(i) * Self.step, 0.002), h - 0.002)
             rows.append((trunk(front.cutout, y), trunk(back, y)))
+        }
+        longHair = hairBesideTheFace()
+    }
+
+    /// How much of the way from the chin to the eyes the front drawing shows hair, not skin, beside the face.
+    private func hairBesideTheFace() -> Float {
+        front.cutout.withPixels { f in
+            func colour(_ x: Float, _ y: Float) -> V3 { front.cutout.colour(x, y, f) }
+            func middle(_ c: [V3]) -> V3 { V3(c.map(\.x).sorted()[c.count / 2], c.map(\.y).sorted()[c.count / 2], c.map(\.z).sorted()[c.count / 2]) }
+            let chin = front.skull + 0.02, across = stride(from: Float(-0.03), through: 0.03, by: 0.005)
+            let face = middle(stride(from: chin + 0.03, to: chin + 0.08, by: 0.005).flatMap { y in across.map { colour($0, y) } })
+            let hair = middle(across.map { colour($0, 0.98 * Cutout.height) })
+            let reach = max(0.5 * distance(hair, face), 25)
+            var beside = 0, all = 0
+            for y in stride(from: chin, to: chin + 0.10, by: 0.004) {
+                guard let a = rows[index(y)].front.first?.lowerBound, let b = rows[index(y)].front.last?.upperBound else { continue }
+                // Ears and temples are thinner than this, seen from the front.
+                for t in [Float(0.1), 0.9] {
+                    all += 1
+                    if distance(colour(a + (b - a) * t, y), face) > reach { beside += 1 }
+                }
+            }
+            return smooth((Float(beside) / Float(max(all, 1)) - 0.6) / 0.25)
         }
     }
 
@@ -317,6 +342,14 @@ private struct Form {
 
     // MARK: Paint
 
+    /// Where to look in the side drawing. The body's oval has the corner of the eye further back than a real face does,
+    /// so from there up the temple is stretched forward a little. Otherwise the profile's eye shows beside the real one.
+    private func beside(_ p: V3) -> Float {
+        let d = depth[index(p.y)], from = d.low + 0.55 * (d.high - d.low)
+        guard p.z > from, longHair < 1 else { return p.z }
+        return p.z - (p.z - from) * 0.5 * smooth((p.y - 0.93 * Cutout.height + 0.055) / 0.03) * (1 - longHair)
+    }
+
     /// The same spot in the back drawing, whose outline never matches the front exactly.
     private func behind(_ p: V3, isArm: Bool) -> SIMD2<Float> {
         if isArm {
@@ -420,11 +453,12 @@ private struct Form {
         if ahead > 0.001 { sum += front.cutout.colour(p.x, p.y, f) * ahead }
         if behind > 0.001 { let q = self.behind(p, isArm: isArm); sum += back.colour(q.x, q.y, b) * behind }
         if beside > 0.001 {
-            let c = side.colour(p.z + origin, p.y, s)
+            let c = side.colour(self.beside(p) + origin, p.y, s)
             if p.y > front.neck - 0.05, n.z > -0.35 {
                 // Hair beside the face lies further out than the cheek the profile shows at the same depth.
-                // Where the two disagree, the front is right.
-                let apart = distance(c, front.cutout.colour(p.x, p.y, f)) / 45, trust = smooth(-n.z / 0.35)
+                // Where the two disagree, the front is right. Without such hair the side is, as it saw this squarely.
+                let apart = distance(c, front.cutout.colour(p.x, p.y, f)) / 45, square = smooth((abs(n.x) - 0.6) / 0.25) * (1 - longHair)
+                let trust = max(smooth(-n.z / 0.35), square)
                 beside *= trust + (1 - trust) * exp(-apart * apart)
             }
             sum += c * beside

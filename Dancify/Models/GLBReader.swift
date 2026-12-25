@@ -28,6 +28,7 @@ struct GLBReader {
     // MARK: The parts of the format that matter here
 
     private struct File: Decodable {
+        struct Asset: Decodable { var generator: String? }
         struct Scene: Decodable { var nodes: [Int]? }
         struct Node: Decodable {
             var name: String?, children: [Int]?, mesh: Int?, skin: Int?
@@ -82,7 +83,7 @@ struct GLBReader {
             struct Sampler: Decodable { var input: Int, output: Int, interpolation: String? }
             var name: String?, channels: [Channel], samplers: [Sampler]
         }
-        var scene: Int?, scenes: [Scene]?, nodes: [Node]?, meshes: [Mesh]?, skins: [Skin]?, accessors: [Accessor]?, bufferViews: [View]?
+        var asset: Asset?, scene: Int?, scenes: [Scene]?, nodes: [Node]?, meshes: [Mesh]?, skins: [Skin]?, accessors: [Accessor]?, bufferViews: [View]?
         var buffers: [Buffer]?, images: [Image]?, textures: [Texture]?, samplers: [Sampler]?, materials: [Material]?, animations: [Animation]?
         var extensionsRequired: [String]?
     }
@@ -91,6 +92,8 @@ struct GLBReader {
     private let buffers: [Data]
     private var images: [String: CGImage] = [:]
     private var materials: [Int: SCNMaterial] = [:]
+    /// Dancers made from photos are painted right up to the edges, and their pieces only match with those.
+    private var isOurs: Bool { file.asset?.generator == "Dancify" }
 
     init(_ data: Data) throws {
         func word(_ at: Int) throws -> Int {
@@ -392,7 +395,7 @@ struct GLBReader {
         if images[key] == nil {
             guard let image = try picture(source) else { return false }
             let plain = isOpaque ? Self.withoutAlpha(image) : image
-            images[key] = isOpaque ? corners(using: source).flatMap { TexturePadding.fill(plain, triangles: $0) } ?? plain : plain
+            images[key] = isOpaque ? corners(using: source).flatMap { TexturePadding.fill(plain, triangles: $0, cleanEdges: isOurs) } ?? plain : plain
         }
         property.contents = images[key]
         let sampler = try texture.sampler.map { try Self.item(file.samplers, $0) }

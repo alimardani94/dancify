@@ -125,13 +125,23 @@ final class PhotoStudio {
         step = .around
         guard let reference = Picture.image(front).flatMap({ Picture.jpeg($0, quality: 0.92) }) else { throw OpenAIImages.Failure.noPicture }
         let missing = [DancerPrompt.View.back, .side].filter { drawings[$0] == nil }
-        try await withThrowingTaskGroup(of: (DancerPrompt.View, Data).self) { group in
+        // When one fails the other is still paid for, so it is waited for and kept.
+        var failure: (any Error)?
+        await withTaskGroup(of: (DancerPrompt.View, Result<Data, any Error>).self) { group in
             for view in missing {
                 let prompt = prompt(view)
-                group.addTask { (view, try await painter.draw(prompt, from: [reference] + shots, quality: quality)) }
+                group.addTask {
+                    do { return (view, .success(try await painter.draw(prompt, from: [reference] + shots, quality: quality))) } catch { return (view, .failure(error)) }
+                }
             }
-            for try await (view, data) in group { drawings[view] = data }
+            for await (view, result) in group {
+                switch result {
+                case let .success(data): drawings[view] = data
+                case let .failure(error): failure = failure ?? error
+                }
+            }
         }
+        if let failure { throw failure }
 
         step = .body
         guard let back = drawings[.back], let side = drawings[.side] else { throw OpenAIImages.Failure.noPicture }

@@ -5,7 +5,8 @@ import simd
 /// bleeds in along every seam as a thin line, so it is painted over with the colours next to it.
 enum TexturePadding {
     /// `triangles` are the corners, in texture coordinates, of everything that uses the picture.
-    static func fill(_ image: CGImage, triangles: [SIMD2<Float>]) -> CGImage? {
+    /// `cleanEdges` says no background is mixed into the colours along the edges, so they are kept.
+    static func fill(_ image: CGImage, triangles: [SIMD2<Float>], cleanEdges: Bool = false) -> CGImage? {
         let w = image.width, h = image.height
         guard w >= 512, h >= 512, w * h <= 2048 * 2048, triangles.count >= 3, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
@@ -42,7 +43,7 @@ enum TexturePadding {
         guard specks * 3 * 50 < triangles.count else { return nil }
         let share = Float(used.count { $0 == 2 }) / Float(w * h)
         guard share > 0.05, share < 0.99 else { return nil }
-        for _ in 0..<2 {
+        for _ in 0..<(cleanEdges ? 0 : 2) {
             let before = used
             for y in 1..<(h - 1) { for x in 1..<(w - 1) where before[y * w + x] == 2 {
                 let i = y * w + x

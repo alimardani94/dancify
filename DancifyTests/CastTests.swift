@@ -140,6 +140,13 @@ import simd
         let filled = try #require(TexturePadding.fill(picture, triangles: square(0.25, 0.75)))
         let bytes = [UInt8](filled.dataProvider!.data! as Data), corner = (100 * filled.bytesPerRow) + 100 * 4
         #expect(bytes[corner] > 180 && bytes[corner + 1] < 25 && bytes[corner + 2] < 25)
+        // Edges may be mixed with the background, unless whoever made the picture says they are clean.
+        let edge = (300 * filled.bytesPerRow) + 129 * 4
+        let striped = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        striped.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+        striped.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0.8, alpha: 1)); striped.fill(CGRect(x: 128, y: 128, width: 2, height: 256))
+        func blue(_ clean: Bool) throws -> UInt8 { [UInt8](try #require(TexturePadding.fill(striped.makeImage()!, triangles: square(0.25, 0.75), cleanEdges: clean)).dataProvider!.data! as Data)[edge + 2] }
+        #expect(try blue(true) > 180 && blue(false) < 40)
         // Whole parts that take their colour from one dot: spreading colours would change it.
         let dots = (0..<40).flatMap { i in [SIMD2<Float>](repeating: SIMD2(Float(i) / 80 + 0.01, 0.1), count: 3) }
         #expect(TexturePadding.fill(picture, triangles: square(0.25, 0.75) + dots) == nil)

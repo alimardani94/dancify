@@ -8,6 +8,7 @@ final class PretendOpenAI: URLProtocol, @unchecked Sendable {
         var drawings: [DancerPrompt.View: Data] = [:]
         /// Given out first, one per request for that view: status and body.
         var problems: [DancerPrompt.View: [(Int, String)]] = [:]
+        /// How long drawings take. Problems come at once.
         var delay = 0.0
         /// Everything that was asked, in order.
         var asked: [(request: URLRequest, body: Data, view: DancerPrompt.View)] = []
@@ -41,7 +42,7 @@ final class PretendOpenAI: URLProtocol, @unchecked Sendable {
             if var left = s.problems[view], !left.isEmpty {
                 let (status, text) = left.removeFirst()
                 s.problems[view] = left
-                return (status, Data(text.utf8), s.delay)
+                return (status, Data(text.utf8), 0)
             }
             return (200, Data(#"{"created":0,"data":[{"b64_json":"\#(s.drawings[view]?.base64EncodedString() ?? "")"}]}"#.utf8), s.delay)
         }

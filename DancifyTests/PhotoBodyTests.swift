@@ -155,6 +155,51 @@ private extension simd_float4x4 {
         #expect(apart / Float(both) < 22, "colours are \(apart / Float(both)) apart")
     }
 
+    /// Paints over the head. `colour` gets how far across the head a spot is, from 0 to 1, and its height in metres.
+    private func headPainted(_ image: CGImage, _ colour: (Float, Float) -> SIMD3<UInt8>) throws -> CGImage {
+        let w = image.width, cut = try #require(Cutout(image))
+        let c = try #require(CGContext(data: nil, width: w, height: image.height, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: image.height))
+        let bytes = try #require(c.data).assumingMemoryBound(to: UInt8.self)
+        for row in cut.low.y...cut.high.y {
+            let y = (Float(cut.high.y - row) + 0.5) * cut.metresPerPixel, inside = (0..<w).filter { cut.mask[row * w + $0] }
+            guard y > 1.5, let a = inside.first, let b = inside.last else { continue }
+            for x in inside {
+                let paint = colour(Float(x - a) / Float(max(b - a, 1)), y)
+                for k in 0..<3 { bytes[(row * w + x) * 4 + k] = paint[k] }
+                bytes[(row * w + x) * 4 + 3] = 255
+            }
+        }
+        return try #require(c.makeImage())
+    }
+
+    /// The front drawing sees ears from their edge. Next to the ear in the profile, that must not become a second one.
+    @Test(arguments: [false, true]) func theSideOfTheHeadHasOneEar(longHair: Bool) async throws {
+        let skin = SIMD3<UInt8>(210, 160, 130), hair = SIMD3<UInt8>(40, 30, 25), ear = SIMD3<UInt8>(0, 220, 0), eye = SIMD3<UInt8>(200, 150, 160)
+        var v = try await views()
+        v[.front] = try headPainted(v[.front]!) { t, y in
+            let out = abs(t - 0.5) * 2
+            if y > 1.64 || (longHair && out > 0.5) { return hair }
+            return out > 0.86 && y > 1.54 ? ear : skin
+        }
+        // The profile's eye is in front of where the surface turns to the side.
+        v[.side] = try headPainted(v[.side]!) { t, y in y > 1.64 || (longHair && t < 0.55) ? hair : !longHair && t > 0.8 ? eye : skin }
+        let made = try body(v), w = made.texture.width, h = made.texture.height, bytes = [UInt8](try #require(made.texture.dataProvider?.data) as Data)
+        var seen = 0, green = 0, bare = 0, turning = 0, blue = 0
+        for (i, p) in made.mesh.positions.enumerated() where p.y > 1.56 && p.y < 1.61 {
+            let n = normalize(made.mesh.normals[i]), at = (min(Int(made.uv[i].y * Float(h)), h - 1) * w + min(Int(made.uv[i].x * Float(w)), w - 1)) * 4
+            if !longHair, n.z > 0, abs(n.x) > 0.6, abs(n.x) < 0.78 { turning += 1; if bytes[at + 2] > skin.z + 8 { blue += 1 } }
+            // What faces sideways, and with long hair also what lies between there and the face.
+            guard abs(n.x) > (longHair ? 0.7 : 0.85), n.z > 0 else { continue }
+            seen += 1
+            if Int(bytes[at + 1]) > Int(bytes[at]) + 30 { green += 1 }
+            if bytes[at] > 125 { bare += 1 }
+        }
+        #expect(seen > 20 && green == 0, "\(green) of \(seen) spots show the front's ear")
+        #expect(longHair || (turning > 10 && blue == 0), "\(blue) of \(turning) spots show the profile's eye")
+        #expect(longHair ? bare * 10 < seen : bare * 10 > seen * 9, "\(bare) of \(seen) spots are skin")
+    }
+
     @Test func aProfileFacingTheOtherWayIsTurnedRound() async throws {
         var v = try await views()
         let right = try body(v)
@@ -232,18 +277,19 @@ private extension simd_float4x4 {
     private func finish(_ s: PhotoStudio) async throws { for _ in 0..<3000 where s.step != nil { try await Task.sleep(for: .milliseconds(20)) } }
 
     @Test func tryingAgainOnlyPaysForWhatIsMissing() async throws {
-        try await script { $0.problems[.side] = [(400, #"{"error":{"message":"Hiccup"}}"#)] }
+        // The side fails while the back is still being drawn.
+        try await script { $0.problems[.side] = [(400, #"{"error":{"message":"Hiccup"}}"#)]; $0.delay = 0.3 }
         let s = try await studio()
         var made: [(size: Int, name: String)] = []
         s.name = "  sam lee "
         s.start { file, name in made.append((try Data(contentsOf: file).count, name)) }
         try await finish(s)
-        #expect(made.isEmpty && s.problem?.contains("Hiccup") == true && s.drawings[.front] != nil)
-        let before = asked.filter { $0.view == .front }.count
+        #expect(made.isEmpty && s.problem?.contains("Hiccup") == true && s.drawings[.front] != nil && s.drawings[.back] != nil)
         s.start { file, name in made.append((try Data(contentsOf: file).count, name)) }
         try await finish(s)
         #expect(made.count == 1 && made.first?.name == "Sam Lee" && (made.first?.size ?? 0) > 100_000 && s.problem == nil)
-        #expect(before == 1 && asked.filter { $0.view == .front }.count == 1 && asked.last?.view == .side)
+        let times = Dictionary(grouping: asked, by: \.view).mapValues(\.count)
+        #expect(times == [.front: 1, .back: 1, .side: 2])
         #expect(s.photos.isEmpty && s.drawings.isEmpty)
     }
 
