@@ -5,6 +5,6 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Dancer listens to the music playing on your Mac so the dancers can move to the beat. Audio is analysed live and never recorded or sent anywhere.</string>
+	<string>Dancify listens to the music playing on your Mac so the dancers can move to the beat. Audio is analysed live and never recorded or sent anywhere.</string>
 </dict>
 </plist>

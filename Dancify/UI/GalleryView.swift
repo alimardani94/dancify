@@ -1,0 +1,296 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct GalleryView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
+    @State private var picksModel = false
+    @State private var isDropTarget = false
+
+    var body: some View {
+        @Bindable var model = model
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 200), spacing: 14)], alignment: .leading, spacing: 14) {
+                if !model.imported.isEmpty { yours }
+                Section {
+                    ForEach(CharacterSpec.realistic) { DancerCard(spec: $0) }
+                } header: { SectionTitle("People") }
+                Section {
+                    ForEach(CharacterSpec.roster) { DancerCard(spec: $0) }
+                } header: { SectionTitle("Characters") }
+                if !model.dances.isEmpty {
+                    Section {
+                        ForEach(model.dances) { DanceCard(dance: $0) }
+                    } header: { SectionTitle("Recorded Dances", detail: "Everyone performs these when they suit the music") }
+                }
+                if model.imported.isEmpty { yours }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar() }
+        .frame(minWidth: 620, minHeight: 440)
+        .navigationSubtitle(model.onStage.isEmpty ? "Nobody on the desktop" : "\(model.onStage.count) on the desktop")
+        .overlay { if isDropTarget { DropHint() } }
+        .dropDestination(for: URL.self) { urls, _ in
+            model.importModels(urls)
+            return !urls.isEmpty
+        } isTargeted: { isDropTarget = $0 }
+        .fileImporter(isPresented: $picksModel, allowedContentTypes: ModelLibrary.pickable, allowsMultipleSelection: true) { result in
+            if case let .success(urls) = result { model.importModels(urls) }
+        }
+        .alert("Couldn’t Add Dancer", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(model.importError ?? "")
+        }
+        .sheet(isPresented: $model.showsGuide) { PlayGuide() }
+        .toolbar {
+            ToolbarItemGroup {
+                if model.isImporting {
+                    ProgressView().controlSize(.small).help("Adding…")
+                } else {
+                    Button("Add", systemImage: "plus") { picksModel = true }
+                        .labelStyle(.titleAndIcon)
+                        .keyboardShortcut("o")
+                        .help("Add a 3D person or a recorded dance (⌘O)")
+                }
+                Menu("Everyone", systemImage: "person.3") {
+                    Button("Drop from the Top", systemImage: "arrow.down.to.line") { model.dropEveryone() }.disabled(model.onStage.isEmpty)
+                    Button("Line Up and Dance Together", systemImage: "figure.socialdance") { model.lineUp() }.disabled(!model.canLineUp)
+                    Divider()
+                    Button("Bring Everyone", systemImage: "person.3") { model.addEveryone() }
+                    Button("Send Everyone Home", systemImage: "house") { model.removeEveryone() }.disabled(model.onStage.isEmpty)
+                }
+                .labelStyle(.titleAndIcon)
+                .help("Do something with all the dancers at once")
+                Toggle(isOn: $model.isHidden) { Label("Hide", systemImage: model.isHidden ? "eye.slash" : "eye") }
+                    .help(model.isHidden ? "Show the dancers (⌃⌥D)" : "Hide the dancers (⌃⌥D)")
+            }
+            ToolbarItemGroup {
+                Button("How to Play", systemImage: "questionmark.circle") { model.showsGuide = true }
+                    .help("How to play with the dancers")
+                Button("Settings", systemImage: "gearshape") { openSettings() }
+                    .help("Settings (⌘,)")
+            }
+        }
+        .onAppear {
+            model.openGallery = { [openWindow] in
+                openWindow(id: "gallery")
+                NSApp.activate()
+            }
+        }
+        #if DEBUG
+        .task { if CommandLine.arguments.contains("--settings") { openSettings() } }
+        #endif
+    }
+
+    private var yours: some View {
+        Section {
+            ForEach(model.imported) { DancerCard(spec: $0.spec) }
+            AddCard { picksModel = true }
+        } header: { SectionTitle("Added by You") }
+    }
+}
+
+private struct SectionTitle: View {
+    let title: String, detail: String?
+    init(_ title: String, detail: String? = nil) { self.title = title; self.detail = detail }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.title3.weight(.semibold))
+            if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
+        }
+        .padding(.top, 18)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The shape every card in the gallery shares.
+private struct CardFace<Picture: View>: View {
+    let title: String, detail: String
+    @ViewBuilder let picture: Picture
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Color.clear.aspectRatio(1, contentMode: .fit).overlay { picture }
+            Text(title).font(.headline).lineLimit(1)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 12)
+        .contentShape(.rect(cornerRadius: 14))
+    }
+}
+
+private struct DancerCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+    let spec: CharacterSpec
+    @State private var isHovered = false
+    @State private var asksToDelete = false
+
+    private var isYours: Bool { if case let .model(m) = spec.look { !m.isBuiltIn } else { false } }
+
+    var body: some View {
+        let isOn = model.isOnStage(spec.id)
+        Button { model.toggle(spec.id) } label: {
+            CardFace(title: spec.name, detail: spec.tagline) {
+                if let image = model.thumbnails[spec.id] {
+                    // The pictures leave room for wide moves, which most portraits don't need.
+                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                        .scaleEffect(isHovered && !reducesMotion ? 1.42 : 1.35, anchor: UnitPoint(x: 0.5, y: 0.75))
+                        .background {
+                            // Lifts dark clothes off a dark card.
+                            RadialGradient(colors: [.white.opacity(0.22), .clear], center: .center, startRadius: 0, endRadius: 85)
+                        }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .background(isOn ? AnyShapeStyle(.tint.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(isHovered ? 0.7 : 0.4)), in: .rect(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2)
+            }
+            .overlay(alignment: .topTrailing) {
+                Group {
+                    if model.arriving.contains(spec.id) {
+                        ProgressView().controlSize(.small)
+                    } else if isOn {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .tint)
+                            .font(.title3)
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: isHovered)
+        .accessibilityLabel("\(spec.name), \(spec.tagline)")
+        .accessibilityHint(isOn ? "Sends them home" : "Brings them to the desktop")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .contextMenu {
+            Button(isOn ? "Send Home" : "Bring to the Desktop", systemImage: isOn ? "house" : "plus") { model.toggle(spec.id) }
+            if isOn { Button("Drop from the Top", systemImage: "arrow.down.to.line") { model.drop(spec.id) } }
+            if isYours {
+                Divider()
+                Button("Delete…", systemImage: "trash", role: .destructive) { asksToDelete = true }
+            }
+        }
+        .confirmationDialog("Delete “\(spec.name)”?", isPresented: $asksToDelete) {
+            Button("Move to Trash", role: .destructive) { model.deleteModel(spec.id) }
+        } message: {
+            Text("Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
+        }
+        .help(isOn ? "Send \(spec.name) home" : "Bring \(spec.name) to the desktop")
+    }
+}
+
+/// A recorded dance everybody can perform.
+private struct DanceCard: View {
+    @Environment(AppModel.self) private var model
+    let dance: RecordedDance
+    @State private var asksToDelete = false
+
+    var body: some View {
+        CardFace(title: dance.name, detail: "\(Int(dance.bpm.rounded())) BPM") {
+            Image(systemName: "figure.dance").font(.system(size: 54)).foregroundStyle(.tint)
+        }
+        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
+        .contextMenu { Button("Delete…", systemImage: "trash", role: .destructive) { asksToDelete = true } }
+        .confirmationDialog("Delete “\(dance.name)”?", isPresented: $asksToDelete) {
+            Button("Delete Dance", role: .destructive) { model.deleteDance(dance.id) }
+        } message: {
+            Text("Nobody will perform it any more. The file you added it from stays where it is.")
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct AddCard: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            CardFace(title: "Add Your Own", detail: "Choose or drop a 3D file") {
+                Image(systemName: "plus").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+            }
+            .background(.quaternary.opacity(isHovered ? 0.5 : 0), in: .rect(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("A rigged person or a recorded dance: .glb, Collada (.dae) or USDZ, or a .zip or .rar with one inside")
+    }
+}
+
+private struct DropHint: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "plus.circle.fill").font(.system(size: 44)).foregroundStyle(.tint)
+            Text("Drop to Add").font(.title2.weight(.semibold))
+            Text(".glb, .dae, .usdz, .zip or .rar").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 3).padding(6) }
+        .allowsHitTesting(false)
+    }
+}
+
+/// What is going on, and the two settings people reach for most.
+private struct StatusBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+
+    var body: some View {
+        @Bindable var model = model
+        HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .foregroundStyle(model.music.isProblem ? AnyShapeStyle(.orange) : isDancing ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .symbolEffect(.variableColor.iterative, isActive: isDancing && !reducesMotion)
+                Text(message).foregroundStyle(model.music.isProblem ? .primary : .secondary).lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if model.isHidden {
+                Button("Show Dancers") { model.isHidden = false }
+            } else if model.music.isProblem {
+                Button("Open Privacy Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                }
+                Button("Try Again") { model.music.start() }
+            } else {
+                StylePicker().fixedSize()
+                SizeSlider().labelsHidden().controlSize(.small).frame(width: 150).help("Size of the dancers")
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 20)
+        .frame(minHeight: 46)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var isDancing: Bool { if case .listening = model.music.status { !model.isOutOfSight && !model.onStage.isEmpty } else { false } }
+
+    private var icon: String {
+        if model.isOutOfSight { return "eye.slash" }
+        return model.music.isProblem ? "exclamationmark.triangle.fill" : isDancing ? "waveform" : "music.note"
+    }
+
+    private var message: String {
+        if model.isHidden { return "The dancers are hidden." }
+        if let pause = model.pause { return pause.label + "." }
+        if model.onStage.isEmpty, !model.music.isProblem { return "Click a dancer to bring them to your desktop." }
+        return model.musicMessage
+    }
+}
