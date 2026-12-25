@@ -15,6 +15,7 @@ final class DesktopDancer: NSObject {
     private var isHeld = false
     /// Where the dancer was when last drawn, so hair can trail behind when they are carried.
     private var drawnAt: SIMD2<Double>?
+    private var wasInFront = false
     /// Pressed, but not yet clearly a drag: a quick click is only a poke.
     private var gestures = PointerGestures()
     private var clickedAt = -1.0
@@ -39,7 +40,7 @@ final class DesktopDancer: NSObject {
     /// Where the dancer belongs, even when out of the way for now.
     var homeX: Double { outing?.home.x ?? sim.position.x }
     /// Held, falling or getting up, rather than dancing on the spot.
-    var isMovingFast: Bool { sim.state != .grounded || sim.isTurning || sim.isWithPartner || sim.isClimbing || pressed != nil }
+    var isMovingFast: Bool { sim.state != .grounded || sim.isTurning || sim.isWithPartner || sim.isClimbing || sim.isGuarding || pressed != nil }
 
     init(_ spec: CharacterSpec, stage: StageScene, size: Double, onTop: Bool, facing: Float, model: AppModel) {
         self.spec = spec
@@ -158,8 +159,13 @@ final class DesktopDancer: NSObject {
     // MARK: Without music
 
     #if DEBUG
+    /// How many windows are in front of this one.
+    private var depth: Int {
+        let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return all.firstIndex { $0[kCGWindowNumber as String] as? Int == panel.windowNumber } ?? -1
+    }
     /// For trial runs.
-    var doing: String { "\(sim.position) \(sim.errand.map { "\($0)" } ?? "nothing"), perched: \(sim.isPerched), \(perches.count) perches" }
+    var doing: String { "\(sim.position) \(sim.errand.map { "\($0)" } ?? "nothing"), guarding: \(sim.isGuarding), injury: \(sim.injury.map { "\($0)" } ?? "none"), in front: \(sim.isInFront.map { "\($0)" } ?? "-"), window: \(depth), perched: \(sim.isPerched), \(perches.count) perches" }
     #endif
 
     /// Files and folders within reach, on the screen this one is on.
@@ -170,6 +176,20 @@ final class DesktopDancer: NSObject {
                             isFree: sim.isFree && turningFrom == nil, isStanding: sim.isStanding, isWithPartner: sim.isWithPartner, isBusy: sim.errand != nil,
                             isPerched: sim.isPerched, isCramped: sim.perch?.canStand == false, perches: perches)
     }
+
+    /// For noticing when dancers run into each other.
+    var body: Bumps.Body {
+        let footing: Bumps.Footing = switch sim.state {
+        case .grounded: .feet
+        case .held: .held
+        case .falling, .landing: .air
+        case .crashed, .gettingUp: .floor
+        }
+        return Bumps.Body(id: spec.id, position: sim.position, metre: metre, footing: footing, isWalking: sim.walkingTo != nil, isGuarding: sim.isGuarding, isWithPartner: sim.isWithPartner,
+                          isHurt: sim.injury != nil, isOutOfReach: outing != nil || sim.isPerched || sim.isClimbing)
+    }
+    func bump(from side: Float, shove: Double, returns: Bool) { sim.bump(from: side, shove: shove, returns: returns) }
+    func rebound(from side: Float) { sim.rebound(from: side) }
 
     func follow(_ order: IdleDirector.Order, asked: Bool = false) {
         switch order {
@@ -239,9 +259,12 @@ final class DesktopDancer: NSObject {
             let moved = (sim.position - (drawnAt ?? sim.position)) / sim.camera.pointsPerMetre
             drawnAt = sim.position
             stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: Float(dt),
-                         chair: sim.chair, prop: sim.prop, facing: sim.facing, travel: V3(Float(moved.x), Float(moved.y), 0))
+                         chair: sim.chair, prop: sim.prop, facing: sim.facing, travel: V3(Float(moved.x), Float(moved.y), 0), injury: sim.injury)
             SCNTransaction.commit()
         }
+        // Spinning around together, each passes in front of the other in turn.
+        if sim.isInFront == true, !wasInFront { panel.orderFrontRegardless() }
+        wasInFront = sim.isInFront ?? wasInFront && sim.isWithPartner
         place()
 
         // Keep hold for a moment after turning: the body may have swung out from under the cursor.
@@ -356,7 +379,7 @@ final class DesktopDancer: NSObject {
         show.submenu = moves
         menu.addItem(show)
         menu.autoenablesItems = false
-        for (title, kind) in [("Pick a Fight", Pastime.Meeting.fight), ("Scare Someone", .scare), ("Blow a Kiss", .kiss), ("Have a Chat", .chat)] {
+        for (title, kind) in [("Pick a Fight", Pastime.Meeting.fight), ("Scare Someone", .scare), ("Blow a Kiss", .kiss), ("Have a Chat", .chat), ("Spin Around Together", .whirl)] {
             item(title, #selector(meetAction))
             menu.items.last?.representedObject = kind
             menu.items.last?.isEnabled = model.canMeet

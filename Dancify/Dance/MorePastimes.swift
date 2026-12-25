@@ -277,13 +277,14 @@ extension Pastime {
 extension Pastime {
     /// What two neighbours can get up to. `gap` is how far each stands from the middle, in metres.
     enum Meeting: CaseIterable, Sendable {
-        case fight, chat, scare, kiss
+        case fight, chat, scare, kiss, whirl
 
         var gap: Double {
             switch self {
             case .fight, .chat: 0.36
             case .scare: 0.70
             case .kiss: 0.72
+            case .whirl: Double(Pastime.whirlRadius)
             }
         }
         /// The parts of the one on the left and the one on the right. `leftLeads` decides who wins, sneaks up or goes first.
@@ -293,6 +294,7 @@ extension Pastime {
             case .chat: (.chat(side: 0, starts: leftLeads), .chat(side: 1, starts: !leftLeads))
             case .scare: (.scare(side: 0, sneaks: leftLeads), .scare(side: 1, sneaks: !leftLeads))
             case .kiss: (.kiss(side: 0, starts: leftLeads), .kiss(side: 1, starts: !leftLeads))
+            case .whirl: (.whirl(side: 0), .whirl(side: 1))
             }
         }
     }
@@ -300,7 +302,7 @@ extension Pastime {
     /// 0 on the left, 1 on the right, nil when nobody else is involved.
     var side: Int? {
         switch self {
-        case let .fight(side, _), let .chat(side, _), let .scare(side, _), let .kiss(side, _): side
+        case let .fight(side, _), let .chat(side, _), let .scare(side, _), let .kiss(side, _), let .whirl(side): side
         default: nil
         }
     }
@@ -312,6 +314,7 @@ extension Pastime {
         case .pushUps: return 74
         // Whoever is about to be scared looks the other way.
         case let .scare(side, sneaks) where !sneaks && t < Self.boo + 0.35: return side == 0 ? -72 : 72
+        case let .whirl(side): return side == 0 ? 90 : -90        // straight at each other
         default: return side.map { $0 == 0 ? 72 : -72 }
         }
     }
@@ -438,6 +441,58 @@ extension Pastime {
                 f.prop = Prop(kind: .heart, amount: 1 - smooth((u - 0.94) / 0.18), at: V3(0, 1.40 - 0.20 * v + bob * (1 - v), middle + (0.32 - middle) * v))
             }
         }
+        return f
+    }
+
+    /// How far each is from the point they turn around, in metres.
+    static let whirlRadius: Float = 0.38
+    private static let whirling: (from: Float, to: Float, turns: Float) = (0.8, 6.8, 3)
+
+    /// How far round they have got, in degrees.
+    static func whirled(_ t: Float) -> Float { 360 * whirling.turns * smooth((t - whirling.from) / (whirling.to - whirling.from)) }
+
+    /// Moves somebody who faces `radius` metres ahead round that point, without turning the pose itself.
+    static func orbit(_ p: inout Pose, _ degrees: Float, radius: Float) {
+        let centre = V3(0, 0, radius)
+        p.translate(Quat.turn(yaw: -degrees).act(centre) - centre)
+    }
+
+    /// Takes the other by both hands, leans back, and round they go until both are dizzy.
+    static func whirl(_ t: Float, _ side: Int) -> Frame {
+        var f = Frame(pose: standing(t + (side == 0 ? 0 : 1.4)), expression: .happy)
+        let hold = span(t, 0.1, whirling.to - 0.1, ease: 0.5), round = whirled(t)
+        let speed = min(1, abs(whirled(t + 0.05) - whirled(t - 0.05)) / 0.1 / 270)
+        var p = Pose()
+        p.hipsPosition = V3(0, 0.79 + 0.010 * cos(round * .pi / 180 * 15), 0.01)
+        p.hips = .turn(pitch: -9 * speed)
+        p.spine = .turn(pitch: -1)
+        p.head = .turn(pitch: -7 * speed, roll: 6 * speed)
+        p.armL = ArmTarget(-0.02, -0.12 - 0.06 * speed, 0.86 + 0.08 * speed, elbow: V3(0.6, -1, 0))
+        p.armR = p.armL
+        // Quick sidesteps, each foot planted while the body passes over it.
+        func step(_ offset: Float, _ x: Float, _ z: Float) -> FootTarget {
+            var u = round / 48 + offset
+            u -= u.rounded(.down)
+            let half = 0.3 * whirlRadius * 48 * .pi / 180 * smooth(speed * 4)
+            if u < 0.6 { return foot(x + half * (2 * u / 0.6 - 1), 0, z, yaw: x > 0 ? 8 : -8) }
+            let v = (u - 0.6) / 0.4
+            return foot(x + half * (1 - 2 * smooth(v)), 0.06 * sin(.pi * v) * smooth(speed * 4), z, yaw: x > 0 ? 8 : -8)
+        }
+        p.footL = step(0, 0.10, 0.09)
+        p.footR = step(0.5, -0.10, 0.02)
+        f.pose = f.pose.mixed(p, hold)
+        // Lets go, and the room keeps turning.
+        let dizzy = span(t, whirling.to - 0.1, 9.0, ease: 0.45), reel = sin(t * 4.6 + Float(side))
+        f.pose.hipsPosition += V3(0.050 * reel, -0.03, 0) * dizzy
+        f.pose.spine = f.pose.spine * .turn(pitch: 6 * dizzy, roll: -8 * reel * dizzy)
+        f.pose.head = f.pose.head * .turn(pitch: 8 * cos(t * 4.6) * dizzy, roll: 13 * reel * dizzy)
+        f.pose.armL = f.pose.armL.mixed(ArmTarget(0.72, -0.30 + 0.24 * reel, 0.20, elbow: V3(1, -0.4, -0.3)), dizzy)
+        f.pose.armR = f.pose.armR.mixed(ArmTarget(0.72, -0.30 - 0.24 * reel, 0.20, elbow: V3(1, -0.4, -0.3)), dizzy)
+        f.pose.footL.position.x += 0.04 * dizzy
+        f.pose.footR.position.x -= 0.04 * dizzy
+        if dizzy > 0.5 { f.expression = .dizzy }
+        orbit(&f.pose, round, radius: whirlRadius)
+        f.pose.spin = round
         return f
     }
 }

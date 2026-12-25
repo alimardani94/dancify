@@ -85,3 +85,56 @@ final class PropBox {
         return node
     }
 }
+
+/// White gauze round whatever was hurt in a hard throw.
+@MainActor
+final class Bandage {
+    private let root: SCNNode
+    private var nodes: [Injury.Part: SCNNode] = [:]
+
+    init(in root: SCNNode) { self.root = root }
+
+    func place(_ injury: Injury?, on body: Skeleton, brow: Brow, solved s: SolvedPose) {
+        for (part, node) in nodes where part != injury?.part && !node.isHidden { node.isHidden = true }
+        guard let injury else { return }
+        let node = nodes[injury.part] ?? make(injury.part)
+        node.isHidden = false
+        let isLeft = injury.side > 0
+        switch injury.part {
+        case .head:
+            let turn = s.rotation[Joint.head.rawValue]
+            node.simdPosition = s[.head] + turn.act(V3(0, brow.height, (brow.front - brow.back) / 2))
+            node.simdOrientation = turn * .turn(pitch: -3, roll: injury.side * 4)
+            node.simdScale = V3(brow.halfWidth, body.headSize, (brow.front + brow.back) / 2)
+        case .arm:
+            wrap(node, from: s[isLeft ? .foreL : .foreR], to: s[isLeft ? .handL : .handR], turn: s.rotation[(isLeft ? Joint.foreL : .foreR).rawValue], thickness: 0.050 * body.limbSize)
+        case .leg:
+            wrap(node, from: s[isLeft ? .shinL : .shinR], to: s[isLeft ? .footL : .footR], turn: s.rotation[(isLeft ? Joint.shinL : .shinR).rawValue], thickness: 0.068 * body.limbSize)
+        }
+    }
+
+    private func wrap(_ node: SCNNode, from a: V3, to b: V3, turn: Quat, thickness: Float) {
+        node.simdPosition = simd_mix(a, b, V3(repeating: 0.5))
+        node.simdOrientation = turn
+        node.simdScale = V3(thickness, distance(a, b), thickness)
+    }
+
+    /// Bands side by side rather than one smooth tube, so it reads as gauze.
+    private func make(_ part: Injury.Part) -> SCNNode {
+        let node = SCNNode(), gauze = CharacterRig.material(Finish(0xF6F1E6, roughness: 0.95)), seam = CharacterRig.material(Finish(0xD9D0BE, roughness: 0.95))
+        func band(_ shape: SCNGeometry, _ material: SCNMaterial, y: Float) {
+            shape.materials = [material]
+            let n = SCNNode(geometry: shape)
+            n.simdPosition = V3(0, y, 0)
+            node.addChildNode(n)
+        }
+        if part == .head {
+            for i in 0..<3 { band(SCNTube(innerRadius: 0.94, outerRadius: 1.075 - CGFloat(i % 2) * 0.015, height: 0.019), i == 1 ? seam : gauze, y: Float(i - 1) * 0.017) }
+        } else {
+            for i in 0..<5 { band(SCNCylinder(radius: 1 - CGFloat(i % 2) * 0.05, height: 0.125), i % 2 == 0 ? gauze : seam, y: Float(i - 2) * 0.118) }
+        }
+        root.addChildNode(node)
+        nodes[part] = node
+        return node
+    }
+}

@@ -28,6 +28,7 @@ final class ModelRig: Rig {
     let root = SCNNode()
     let skeleton: Skeleton
     private(set) var solved = SolvedPose()
+    let brow: Brow
 
     private enum Drive {
         /// Keeps its place relative to its parent bone.
@@ -77,6 +78,7 @@ final class ModelRig: Rig {
         guard [measured.thigh, measured.shin, measured.upperArm, measured.foreArm].allSatisfy({ $0.isFinite && $0 > 0.05 && $0 < 1 })
         else { throw Failure.unusableShape }
         skeleton = measured
+        brow = Self.brow(skinned, head: rest[.head]!, headSize: measured.headSize, root: root)
         stars = DizzyStars(headSize: measured.headSize)
 
         hips = found.joints[.hips]!
@@ -271,6 +273,16 @@ final class ModelRig: Rig {
 
     /// Some people were saved standing on tiptoe. Finds the turn that puts their heels down, and how
     /// high the ankles are after that. A shoe with a tall heel already touches the floor at both ends.
+    private static func brow(_ skinned: [SCNNode], head: V3, headSize: Float, root: SCNNode) -> Brow {
+        var points: [V3] = []
+        for node in skinned {
+            guard let skinner = node.skinner, let geometry = node.geometry ?? skinner.baseGeometry, let bone = skinner.bones.first, let inverse = skinner.boneInverseBindTransforms?.first else { continue }
+            let place = root.simdConvertTransform(matrix_identity_float4x4, from: bone) * simd_float4x4(inverse.scnMatrix4Value) * simd_float4x4(skinner.baseGeometryBindTransform)
+            points += (MeshShape(geometry, place: place)?.points ?? []).lazy.map { $0 - head }.filter { $0.y > 0 && abs($0.x) < 0.3 }
+        }
+        return Brow(height: 0.66 * (points.map(\.y).max() ?? 0.18), points: points, headSize: headSize)
+    }
+
     private static func levelFeet(_ f: Found, rest: [Joint: V3], skinned: [SCNNode], root: SCNNode) -> (turns: [Joint: Quat], ankle: Float?) {
         var feet: [(joint: Joint, node: SCNNode, points: [V3])] = [.footL, .footR].map { ($0, f.joints[$0]!, []) }
         for node in skinned {

@@ -38,6 +38,8 @@ struct BodySim: Sendable {
     static let gravity = 2600.0
     /// Hitting the floor faster than this (pt/s) knocks a dancer over.
     static let crashSpeed = 1250.0
+    /// Letting go faster than this (pt/s) is a throw that hurts. Just being dropped never does.
+    static let hurtSpeed = 1600.0
 
     var camera: StageCamera
     /// Screen position of the floor point under the dancer.
@@ -72,6 +74,15 @@ struct BodySim: Sendable {
     /// Asked for on top of an icon, to be done down below.
     private var pending: Pastime?
     private var reaction: Reaction?
+    /// Hands up against somebody who bumped into them.
+    private var defence: Defence?
+    private(set) var injury: Injury?
+    /// 0…1, how much they can favour the sore spot in what they are doing.
+    private var nursing: Float = 0
+    /// How hard the throw was that they are flying from, 0…1; nil when it wasn't one.
+    private var thrown: Float?
+    /// Seconds flat out on the floor.
+    private var daze: Float = 1.25
     /// Where the pointer is while it is close by, for a glance in its direction.
     var pointer: SIMD2<Double>?
     private var glance = SIMD2<Float>.zero
@@ -147,12 +158,31 @@ struct BodySim: Sendable {
         velocity = simd_clamp(velocity, SIMD2(repeating: -2600), SIMD2(repeating: 2600))
         if world.gravity {
             restingY = nil
+            let speed = simd_length(velocity)
+            thrown = speed > Self.hurtSpeed ? Float(min(1, (speed - Self.hurtSpeed) / 1000)) : nil
             startFalling(world)
         } else {
             restingY = position.y
             velocity = .zero
             enter(.grounded, blend: 0.35)
         }
+    }
+
+    /// Somebody ran into them: up go the hands, and back a step. `side` is where they came from, +1 for the right.
+    /// `returns` sends them back to their spot afterwards.
+    mutating func bump(from side: Float, shove: Double, returns: Bool = false) {
+        guard state == .grounded, ascent == nil, perch == nil, !isWithPartner else { return }
+        if let defence, defence.time < 1 { return }
+        reaction = nil
+        if case .pastime = errand { stopErrand() }      // somebody walking carries on afterwards
+        if returns, errand == nil { home = home ?? position.x }
+        defence = Defence(side: side, shove: shove)
+    }
+
+    /// Bounces off somebody in mid-air.
+    mutating func rebound(from side: Float) {
+        guard case .falling = state, velocity.x * Double(side) > 0 else { return }
+        velocity.x *= -0.35
     }
 
     /// Drops the dancer in from wherever they are, landing on their feet.
@@ -169,11 +199,18 @@ struct BodySim: Sendable {
     var restingFacing: Float { remainder(facingGoal, 360) }
 
     /// On their feet with nothing to do.
-    var isFree: Bool { isStanding && danceAmount < 0.05 }
+    var isFree: Bool { isStanding && danceAmount < 0.05 && injury == nil && defence == nil }
+    var isGuarding: Bool { defence != nil }
     var isStanding: Bool { state == .grounded && errand == nil }
     var isFighting: Bool { if case .pastime(.fight) = errand { true } else { false } }
     /// In the middle of something that takes two.
     var isWithPartner: Bool { if case let .pastime(p) = errand { p.side != nil } else { false } }
+    /// While spinning around with somebody: whether this one is nearer to the viewer.
+    var isInFront: Bool? {
+        guard case let .pastime(.whirl(side)) = errand else { return nil }
+        let depth = sin(Pastime.whirled(errandClock) * .pi / 180) * (side == 0 ? 1 : -1)
+        return abs(depth) > 0.05 ? depth > 0 : nil
+    }
     var isPerched: Bool { perch != nil }
     var isClimbing: Bool { ascent != nil }
 
@@ -187,6 +224,7 @@ struct BodySim: Sendable {
         if case .walk = next { home = home ?? position.x }
         if case .climb = next { below = home ?? position.x }
         attention = nil
+        defence = nil
         if case let .pastime(pastime) = next { attention = pastime.facing(0) }
         errand = next
         errandClock = 0
@@ -262,7 +300,8 @@ struct BodySim: Sendable {
         clock += dt
         life += dt
         blendTime += dt
-        if let attention {
+        if let injury { self.injury!.heal(dt); if injury.isHealed { self.injury = nil } }
+        if let attention = heading {
             facing += remainder(attention - facing, 360) * (1 - exp(-dt * 7))
         } else {
             if errand == nil, abs(facingGoal - facing) > 180 { facing += 360 * ((facingGoal - facing) / 360).rounded() }
@@ -284,7 +323,7 @@ struct BodySim: Sendable {
             if let spot = below, perch == nil, errand == nil { below = nil; if pending == nil { home = spot; goHome() } }
             if let next = pending, perch == nil { pending = nil; begin(.pastime(next), asked: true) }
             var chairWanted: Float = 0, held: Prop?, sunk: Float = 0
-            danceAmount += ((world.isDancing && !isAsked && ascent == nil ? 1 : 0) - danceAmount) * min(1, dt * 5)
+            danceAmount += ((world.isDancing && !isAsked && ascent == nil && injury == nil ? 1 : 0) - danceAmount) * min(1, dt * 5)
             target = idle()
             if let errand { target = run(errand, dt, world, &chairWanted, &held, &sunk) }
             // Whatever was in hand is put away quickly when something comes up.
@@ -301,6 +340,7 @@ struct BodySim: Sendable {
                 target = target.mixed(moving, smooth(danceAmount))
             }
             shuffleRound(&target)
+            nurse(&target, world, dt)
             look(&target, dt)
             comfort += ((isStroked && !isWithPartner && ascent == nil ? 1 : 0) - comfort) * (1 - exp(-dt * 4))
             if comfort > 0.01 {
@@ -311,8 +351,19 @@ struct BodySim: Sendable {
                 target.spine = target.spine * .turn(roll: (-3 * side + 1.5 * purr) * share)
             }
             target.spin += facing
-            if danceAmount > 0.5 { expression = .happy; if errand == nil { returnHome(dt) } } else if errand == nil { expression = .neutral }
+            if danceAmount > 0.5 { expression = .happy; if errand == nil, defence == nil { returnHome(dt) } } else if errand == nil { expression = .neutral }
+            if errand == nil, let injury, injury.isDazed { expression = .dizzy }
             if comfort > 0.5 { expression = .happy }
+            if defence != nil {
+                position.x += defence!.advance(dt)
+                keepOnScreen(world)
+                defence!.apply(to: &target, facing: facing)
+                expression = defence!.expression
+                if defence!.isOver {
+                    defence = nil
+                    if errand == nil, home != nil, !world.isDancing { goHome() }
+                }
+            }
             if reaction != nil {
                 reaction!.advance(dt)
                 reaction!.apply(to: &target)
@@ -337,7 +388,7 @@ struct BodySim: Sendable {
             velocity.x *= exp(-7 * Double(dt))
             keepOnScreen(world)
             expression = .dizzy
-            if clock > 1.25 { enter(.gettingUp, blend: 0.001) }
+            if clock > daze { enter(.gettingUp, blend: 0.001) }
         case .gettingUp:
             target = getUp()
             expression = clock < 1.0 ? .dizzy : .happy
@@ -365,6 +416,8 @@ struct BodySim: Sendable {
         danceAmount = 0
         motion.reset()
         reaction = nil
+        defence = nil
+        nursing = 0
         glance = .zero
         if case .held = next { flop = .zero; flopSpeed = .zero; jolt = .zero }
         errand = nil
@@ -375,7 +428,7 @@ struct BodySim: Sendable {
         if next != .grounded { home = nil }
         ascent = nil
         switch next {
-        case .held: perch = nil; pending = nil; below = nil
+        case .held: thrown = nil; perch = nil; pending = nil; below = nil
         case .falling: perch = nil
         default: break
         }
@@ -445,11 +498,15 @@ struct BodySim: Sendable {
                 attention = nil
                 reblend(0.4)
             }
-            return frame.pose
+            var pose = frame.pose
+            // Their legs may be longer or shorter, but both turn around the same point.
+            if case .whirl = pastime { Pastime.orbit(&pose, pose.spin, radius: Pastime.whirlRadius * (Skeleton.referenceHipHeight / skeleton.hipHeight - 1)) }
+            return pose
         }
     }
 
     private mutating func walk(to: Double, _ dt: Float) -> Pose {
+        if defence != nil { pace = 0; return idle() }
         let left = to - position.x, direction: Double = left > 0 ? 1 : -1
         attention = Float(90 * direction)
         // Set off once mostly turned, and ease in and out.
@@ -457,7 +514,7 @@ struct BodySim: Sendable {
         let size = Double(skeleton.hipHeight / Skeleton.referenceHipHeight) * camera.pointsPerMetre
         let goal: Float = ready ? min(1, Float(abs(left) / (0.30 * size)) + 0.12) : 0
         pace += (goal - pace) * (1 - exp(-dt * 7))
-        let ahead = min(abs(left), Double(1.05 * pace * dt) * size)
+        let ahead = min(abs(left), Double(1.05 * pace * (injury?.pace ?? 1) * dt) * size)
         position.x += ahead * direction
         stride += Float(ahead / size) / (Pastime.stride * max(0.35, min(1, pace)))
         expression = .neutral
@@ -570,7 +627,7 @@ struct BodySim: Sendable {
     private func shuffleRound(_ p: inout Pose) {
         if case .walk = errand { return }
         if ascent != nil || drop > 0.1 { return }
-        let hurry = min(1, abs(attention.map { remainder($0 - facing, 360) } ?? facingGoal - facing) / 45) * (1 - chair)
+        let hurry = min(1, abs(heading.map { remainder($0 - facing, 360) } ?? facingGoal - facing) / 45) * (1 - chair)
         guard hurry > 0.02 else { return }
         let step = sin(life * 17)
         p.footL.position.y += 0.05 * hurry * max(0, step)
@@ -587,6 +644,18 @@ struct BodySim: Sendable {
         p.armL = ArmTarget(0.20 + 0.015 * breath, -0.93, 0.10)
         p.armR = ArmTarget(0.20 + 0.015 * breath, -0.93, 0.10)
         return p
+    }
+
+    /// Which way they have to look for now, whatever the user chose.
+    private var heading: Float? { defence?.facing ?? attention }
+
+    /// Favours whatever hurts, while standing about or walking. Injured dancers sit a dance out, and nod along.
+    private mutating func nurse(_ p: inout Pose, _ world: Surroundings, _ dt: Float) {
+        var cycle: Float?, isWalking = false
+        if case .walk = errand { isWalking = true; if pace > 0.05 { cycle = stride } }
+        let canFavour = injury != nil && ascent == nil && (errand == nil || isWalking)
+        nursing += ((canFavour ? 1 : 0) - nursing) * (1 - exp(-dt * 8))
+        injury?.apply(to: &p, share: nursing, life: life, stride: cycle, nod: world.isDancing ? Float(cos(2 * .pi * world.beat)) : 0, headSize: skeleton.headSize)
     }
 
     /// Notices a pointer close by, the way anybody would. Dancers mostly mind their dancing.
@@ -676,7 +745,7 @@ struct BodySim: Sendable {
         rollAtRelease = roll
         let drop = max(0, position.y - world.floorY)
         let impact = (velocity.y * velocity.y + 2 * Self.gravity * drop).squareRoot()
-        let crash = impact > Self.crashSpeed || (abs(roll) > 1.2 && drop > 40)
+        let crash = thrown != nil || impact > Self.crashSpeed || (abs(roll) > 1.2 && drop > 40)
         tip = abs(roll) > 0.12 ? (roll > 0 ? 1 : -1) : (velocity.x > 0 ? 1 : -1)
         fallTime = Float(max(0.12, (velocity.y + impact) / Self.gravity))
         enter(.falling(crash: crash), blend: crash ? 0.18 : 0.12)
@@ -722,6 +791,13 @@ struct BodySim: Sendable {
         if velocity.y < 0, clearance <= 0 {
             let shift = Float((position.y - floor) / camera.pointsPerMetre)
             let speed = Float(min(1, -velocity.y / 2200))
+            daze = 1.25 + 1.3 * (thrown ?? 0)
+            if let force = thrown {
+                // Upside down it is the head, sideways an arm, and otherwise a leg. Right on the screen is their own left.
+                let part: Injury.Part = abs(rollAtRelease) > 1.2 ? .head : abs(velocity.x) > -velocity.y ? .arm : .leg
+                injury = Injury(part: part, side: velocity.x >= 0 ? 1 : -1, severity: force)
+                thrown = nil
+            }
             pose = mixed
             pose.translate(V3(0, shift / (skeleton.hipHeight / Skeleton.referenceHipHeight), 0))
             position.y = floor

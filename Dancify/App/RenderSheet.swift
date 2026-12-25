@@ -38,6 +38,20 @@ enum RenderSheet {
             NSApp.terminate(nil)
             return true
         }
+        // `--contact <folder>` draws only what dancers do to each other, and what a hard throw does to them.
+        if let i = args.firstIndex(of: "--contact"), i + 1 < args.count {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Task {
+                var stages = (CommandLine.arguments.contains("--all") ? Array(CharacterSpec.roster.indices) : [0, 9, 15, 4]).map { StageScene(CharacterSculptor.build(CharacterSpec.roster[$0])) }
+                for spec in CharacterSpec.realistic {
+                    if case let .model(model) = spec.look, let scene = try? await ModelLibrary.scene(model.url), let rig = try? ModelRig(scene: scene) { stages.append(StageScene(rig: rig)) }
+                }
+                contact(stages, to: folder)
+                NSApp.terminate(nil)
+            }
+            return true
+        }
         guard let i = args.firstIndex(of: "--render-sheet"), i + 1 < args.count else { return false }
         let folder = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -109,6 +123,7 @@ enum RenderSheet {
             }
         }
         save(together, columns: 8, side: 300, to: folder.appending(path: "together.png"), zoom: 1.1)
+        contact(stages, to: folder)
         // Up a column of icons, a rest on the edge, and down again.
         do {
             let stage = stages[0]
@@ -211,6 +226,86 @@ enum RenderSheet {
         }
         NSApp.terminate(nil)
         return true
+    }
+
+    /// Spinning around together, putting hands up, and each kind of injury standing and walking.
+    private static func contact(_ stages: [StageScene], to folder: URL) {
+        func side(_ stage: StageScene, _ pose: Pose, _ expression: Expression, _ injury: Injury? = nil) -> NSImage {
+            stage.update(pose, expression: expression, squash: 0, height: 0, dt: 0, injury: injury)
+            return Snapshot.render(stage, side: 420)
+        }
+        func both(_ left: NSImage, _ right: NSImage, gap: CGFloat, leftInFront: Bool = false) -> NSImage {
+            NSImage(size: NSSize(width: 420, height: 420), flipped: false) { _ in
+                let far = gap * 336 / 2.6, parts = [(left, 42 - far), (right, 42 + far)]
+                for (image, x) in leftInFront ? parts.reversed() : parts { image.draw(in: NSRect(x: x, y: 0, width: 336, height: 336)) }
+                return true
+            }
+        }
+        var round: [NSImage] = []
+        for pair in [(0, 3), (1, 2)] {
+            for t in [0.3, 0.9, 1.9, 2.4, 2.8, 3.1, 3.4, 3.7, 4.0, 4.3, 4.6, 5.0, 6.0, 7.2, 8.0, 9.4] as [Float] {
+                var sims = [pair.0, pair.1].map { BodySim(skeleton: stages[$0].rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3) }
+                for i in 0...1 {
+                    sims[i].begin(.pastime(.whirl(side: i)))
+                    for _ in 0..<Int(t * 60) { sims[i].step(1 / 60, .init()) }
+                }
+                round.append(both(side(stages[pair.0], sims[0].pose, sims[0].expression), side(stages[pair.1], sims[1].pose, sims[1].expression), gap: CGFloat(Pastime.whirlRadius), leftInFront: sims[0].isInFront == true))
+            }
+        }
+        save(round, columns: 8, side: 300, to: folder.appending(path: "whirl.png"), zoom: 1.1)
+
+        var guards: [NSImage] = []
+        for isDancing in [false, true] {
+            var sims = [0, 3].map { BodySim(skeleton: stages[$0].rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3) }
+            var world = BodySim.Surroundings()
+            world.isDancing = isDancing
+            for f in 0..<180 {
+                if f == 30 { sims[0].bump(from: 1, shove: 30); sims[1].bump(from: -1, shove: 30) }
+                world.beat += 2.0 / 60
+                for i in 0...1 { sims[i].step(1 / 60, world) }
+                guard f >= 30, (f - 30) % 18 == 4 else { continue }
+                let metre = sims[0].camera.pointsPerMetre
+                guards.append(both(side(stages[0], sims[0].pose, sims[0].expression), side(stages[3], sims[1].pose, sims[1].expression), gap: 0.2 + (sims[1].position.x - sims[0].position.x) / 2 / metre))
+            }
+        }
+        save(guards, columns: 9, side: 300, to: folder.appending(path: "guard.png"), zoom: 1.1)
+
+        // One row for each body: head, arm and leg, standing and then walking.
+        var hurt: [NSImage] = []
+        for stage in stages {
+            for part in Injury.Part.allCases {
+                let injury = Injury(part: part, side: part == .arm ? -1 : 1, severity: 0.6)
+                for (life, stride) in [(Float(0.6), Float?.none), (0.6, 0.12), (0.6, 0.62)] {
+                    var pose = stride.map { Pastime.walking($0, amount: 0.7) } ?? Pastime.standing(1)
+                    injury.apply(to: &pose, share: 1, life: life, stride: stride, nod: 0, headSize: stage.rig.skeleton.headSize)
+                    if stride != nil { pose.spin = 60 }
+                    hurt.append(side(stage, pose, .neutral, injury))
+                }
+            }
+            stage.update(.standing, expression: .neutral, squash: 0, height: 0, dt: 0)
+        }
+        save(hurt, columns: 9, side: 260, to: folder.appending(path: "injuries.png"), zoom: 1.25)
+
+        // Flung sideways, upwards, and by a foot.
+        var throwing: [NSImage] = []
+        for (joint, push) in [(Joint.chest, SIMD2(30.0, 3.0)), (.chest, SIMD2(-8, 36)), (.footL, SIMD2(30, 14))] {
+            let stage = stages[0]
+            var sim = BodySim(skeleton: stage.rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3)
+            var world = BodySim.Surroundings()
+            world.maxX = 4000
+            sim.step(1 / 60, world)
+            var at = sim.screenPoint(stage.rig.skeleton.solve(sim.pose)[joint])
+            sim.grab(joint, at: at)
+            for f in 0..<700 {
+                if f < 60 { at.y += 3 } else if f >= 90, f < 102 { at += push }
+                if f < 102 { sim.drag(to: at) } else if f == 102 { sim.release(world) }
+                sim.step(1 / 60, world)
+                stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, injury: sim.injury)
+                if f >= 96, (f - 96) % 43 == 12 { throwing.append(Snapshot.render(stage, side: 340)) }
+            }
+            print("\(joint) thrown: \(sim.injury.map { "\($0)" } ?? "unhurt")")
+        }
+        save(throwing, columns: throwing.count / 3, side: 220, to: folder.appending(path: "throws.png"))
     }
 
     /// `Dancify --hear <folder of audio>`: what the analysis makes of each file, and the moves it leads to.
@@ -385,6 +480,24 @@ enum RenderSheet {
         }
         // `--line-up 8` presses that button after so many seconds.
         if let i = args.firstIndex(of: "--line-up"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task { try? await Task.sleep(for: .seconds(wait)); AppModel.shared.lineUp() } }
+        // `--spin 6` has two of them spin around together after so many seconds.
+        if let i = args.firstIndex(of: "--spin"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task {
+            for id in CharacterSpec.roster.prefix(2).map(\.id) { await AppModel.shared.add(id) }
+            try? await Task.sleep(for: .seconds(wait))
+            AppModel.shared.meet(CharacterSpec.roster[0].id, .whirl)
+        } }
+        // `--bump 6` has one dancer walk through another after so many seconds, and back again ten seconds later: hands up first, then a spin.
+        if let i = args.firstIndex(of: "--bump"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task {
+            let app = AppModel.shared
+            for id in CharacterSpec.roster.prefix(2).map(\.id) { await app.add(id) }
+            try? await Task.sleep(for: .seconds(wait))
+            let pair = CharacterSpec.roster.prefix(2).compactMap { app.dancers[$0.id] }
+            guard pair.count == 2 else { return }
+            let from = pair[0].centreX
+            pair[0].move(to: pair[1].centreX + (pair[1].centreX > from ? 200 : -200))
+            try? await Task.sleep(for: .seconds(10))
+            pair[0].move(to: from)
+        } }
         // `--reopen 5` closes the gallery after so many seconds, and opens the app again two seconds later.
         if let i = args.firstIndex(of: "--reopen"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task {
             try? await Task.sleep(for: .seconds(wait))

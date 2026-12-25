@@ -12,6 +12,8 @@ enum Pastime: Equatable, Sendable {
     /// Sits on the edge of a desktop icon.
     case dangle
     case chat(side: Int, starts: Bool), scare(side: Int, sneaks: Bool), kiss(side: Int, starts: Bool)
+    /// Hand in hand, round and round.
+    case whirl(side: Int)
     /// Things the viewer asks for.
     case highFive, wave, bow, perform(Move)
 
@@ -37,6 +39,7 @@ enum Pastime: Equatable, Sendable {
         case .chat: "Chat"
         case .scare: "Scare"
         case .kiss: "Blow a Kiss"
+        case .whirl: "Spin Around Together"
         case let .perform(move): move.title
         }
     }
@@ -73,6 +76,7 @@ enum Pastime: Equatable, Sendable {
         case .chat: 10.2
         case .scare: 9
         case .kiss: 8.6
+        case .whirl: 9.8
         }
     }
 
@@ -98,6 +102,7 @@ enum Pastime: Equatable, Sendable {
         case let .chat(_, starts): Self.chat(t, starts)
         case let .scare(_, sneaks): Self.scare(t, sneaks)
         case let .kiss(_, starts): Self.kiss(t, starts)
+        case let .whirl(side): Self.whirl(t, side)
         }
     }
 
@@ -565,10 +570,13 @@ struct IdleDirector: Sendable {
     /// The viewer wants this one to fight: sends them and the nearest other dancer to meet in the middle.
     mutating func fight(_ id: String, _ dancers: [Dancer]) -> [(id: String, order: Order)] { bring(id, .fight, dancers) }
 
-    /// The viewer wants this one to do something with the nearest other dancer.
-    mutating func bring(_ id: String, _ kind: Pastime.Meeting, _ dancers: [Dancer]) -> [(id: String, order: Order)] {
+    /// Nobody is meeting anybody right now.
+    var isFree: Bool { pair == nil }
+
+    /// The viewer wants this one to do something with the nearest other dancer, or with `other`.
+    mutating func bring(_ id: String, _ kind: Pastime.Meeting, _ dancers: [Dancer], with other: String? = nil) -> [(id: String, order: Order)] {
         guard pair == nil, let me = dancers.first(where: { $0.id == id }) else { return [] }
-        let rivals = dancers.filter { $0.id != id && ($0.isStanding || $0.isBusy) && abs($0.position.y - me.position.y) < 4 }
+        let rivals = dancers.filter { $0.id != id && (other == nil || $0.id == other) && ($0.isStanding || $0.isBusy) && abs($0.position.y - me.position.y) < 4 }
         guard let rival = rivals.min(by: { abs($0.position.x - me.position.x) < abs($1.position.x - me.position.x) }) else { return [] }
         let (a, b) = me.position.x <= rival.position.x ? (me, rival) : (rival, me)
         pair = Pair(a: a.id, b: b.id, kind: kind, isAsked: true)

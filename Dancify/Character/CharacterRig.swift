@@ -3,6 +3,23 @@ import SceneKit
 
 enum Expression: Sendable { case neutral, happy, scared, dizzy, yawning, asleep }
 
+/// An oval round the forehead, hair included, for tying something around it. In metres from the head joint.
+struct Brow: Equatable, Sendable {
+    var height: Float, halfWidth: Float, front: Float, back: Float
+
+    /// `points` are the surface of the head at rest. A ponytail doesn't count.
+    init(height: Float, points: some Sequence<V3>, headSize: Float) {
+        self.height = height
+        halfWidth = 0; front = 0; back = 0
+        for p in points where abs(p.y - height) < 0.016 && abs(p.x) < 0.3 && abs(p.z) < 0.3 {
+            halfWidth = max(halfWidth, abs(p.x)); front = max(front, p.z); back = max(back, -p.z)
+        }
+        // Nothing sensible there: about as wide as most heads.
+        if halfWidth < 0.04 || front < 0.03 { halfWidth = 0.13 * headSize; front = 0.14 * headSize; back = front }
+        back = min(back, 1.2 * halfWidth)
+    }
+}
+
 /// A body the stage can pose: either sculpted in code or loaded from a model file.
 @MainActor
 protocol Rig: AnyObject {
@@ -10,6 +27,7 @@ protocol Rig: AnyObject {
     var skeleton: Skeleton { get }
     /// Joint positions of the last applied pose.
     var solved: SolvedPose { get }
+    var brow: Brow { get }
     /// How far the dancer was carried across the screen since the last pose, in metres.
     var travel: V3 { get set }
     /// `dt == 0` poses the body without advancing hair, blinks or stars.
@@ -60,6 +78,7 @@ final class CharacterRig: Rig {
     let root = SCNNode()
     let skeleton: Skeleton
     private(set) var solved = SolvedPose()
+    let brow: Brow
 
     private var bones: [SCNNode] = []
     private var faceNodes: [Part.Role: SCNNode] = [:]
@@ -74,7 +93,8 @@ final class CharacterRig: Rig {
     init(_ character: CharacterMesh) {
         skeleton = character.skeleton
         stars = DizzyStars(headSize: character.skeleton.headSize)
-        let bind = skeleton.solve(.bind)
+        let bind = skeleton.solve(.bind), top = bind[.head]
+        brow = Brow(height: 0.200 * character.skeleton.headSize, points: character.meshes.lazy.filter { $0.role == .body }.flatMap(\.mesh.positions).map { $0 - top }, headSize: character.skeleton.headSize)
         for joint in Joint.allCases {
             let node = SCNNode()
             node.name = "\(joint)"

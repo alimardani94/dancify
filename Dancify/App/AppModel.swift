@@ -74,6 +74,7 @@ final class AppModel {
     @ObservationIgnored private var shortcut: HideShortcut?
     @ObservationIgnored private var nextLook = 0.0
     @ObservationIgnored private var director = IdleDirector(seed: .random(in: 1...UInt64.max))
+    @ObservationIgnored private var bumps = Bumps()
 
     private init() {
         let d = UserDefaults.standard
@@ -334,6 +335,18 @@ final class AppModel {
         for (id, order) in director.bring(id, kind, everybody) { dancers[id]?.follow(order, asked: true) }
     }
 
+    /// Dancers who ran into each other put their hands up, or go for a spin together.
+    private func mindEachOther(_ dt: Double) {
+        guard dancers.count > 1 else { return }
+        for outcome in bumps.update(dt, dancers.values.map(\.body), canSpin: director.isFree && !isMakingRoom) {
+            switch outcome {
+            case let .defend(id, side, shove, returns): dancers[id]?.bump(from: side, shove: shove, returns: returns)
+            case let .rebound(id, side): dancers[id]?.rebound(from: side)
+            case let .spin(a, b): for (id, order) in director.bring(a, .whirl, everybody, with: b) { dancers[id]?.follow(order, asked: true) }
+            }
+        }
+    }
+
     /// Checks whether the dancers should step aside.
     private func lookAround() {
         nextLook = 2
@@ -404,6 +417,7 @@ final class AppModel {
         if isMakingRoom { director.reset() } else if !isDancing || director.hasRequest {
             for (id, order) in director.update(dt, everybody, isIdle: !isDancing) { dancers[id]?.follow(order, asked: director.hasRequest) }
         }
+        mindEachOther(dt)
         for dancer in dancers.values {
             dancer.tick(
                 dt, music: music, dances: dances, isDancing: isDancing, inSync: inSync, gravity: gravity, rate: rate)

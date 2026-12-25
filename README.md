@@ -17,7 +17,9 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 - **Dancers from photos (experimental).** Turn a photo of yourself into a 3D dancer, with your own OpenAI key.
 - **Your own dancers.** Add a rigged 3D person, or a recorded dance for everyone to perform.
 - **Out of your way, if you like.** Turn on *Move to the corners* in Settings, and when you switch to another app they walk to the bottom corners and shrink. Back on the desktop, they return to their spots.
-- **A life without music.** They nap, juggle, drink coffee, take selfies, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other and blow kisses.
+- **A life without music.** They nap, juggle, drink coffee, take selfies, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other, blow kisses, or take each other by the hands and spin around.
+- **They mind each other.** Bump one dancer into another and they back off with their hands up. Put them down gently next to each other and they spin around together.
+- **Throws have consequences.** Throw a dancer too hard and they end up with a bandaged head, arm or leg. They limp and sit out the dancing until they feel better, in about half a minute at most.
 - **They climb your desktop.** Turn on *Climb onto files and folders* in Settings, and they climb up your icons, sit on top with their legs dangling, and hop down again.
 
 ## Requirements
@@ -26,7 +28,7 @@ macOS 14.4 or later, on an Apple silicon or Intel Mac.
 
 ## Install
 
-1. Download `Dancify-1.2.1.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
+1. Download `Dancify-1.3.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
 2. Open it and drag **Dancify** to **Applications**.
 3. Open Dancify. The app isn't notarised by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down to the message about Dancify, and click **Open Anyway**.
 
@@ -55,12 +57,15 @@ Or open `Dancify.xcodeproj` in Xcode and press Run.
 | --- | --- |
 | Drag | They go limp and swing from wherever you hold them |
 | Let go in the air | They fall, then get back up |
+| Throw them hard | They get hurt, and need a while to recover |
+| Carry one into another | The other backs off, hands up |
+| Put one down gently after that | The two spin around together |
 | Click | They react to the poke |
 | Double-click | High five |
 | Stroke their head | They lean into it |
 | Wave the pointer near them | They wave back |
 | Scroll or Option-drag | Turns them round |
-| Right-click | Ask for a move, a pastime such as a nap or juggling, or something with a neighbour: a fight, a scare, a chat or a blown kiss |
+| Right-click | Ask for a move, a pastime such as a nap or juggling, or something with a neighbour: a fight, a scare, a chat, a blown kiss or a spin |
 | ⌃⌥D | Hides or shows everyone, from any app |
 
 **How to Play**, the question mark in the gallery, shows this list in the app. **Line Up and Dance Together**, in the menu bar and under **Everyone** in the gallery, puts everyone in a row doing the same routine.
