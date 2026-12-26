@@ -38,6 +38,20 @@ enum RenderSheet {
             NSApp.terminate(nil)
             return true
         }
+        // `--pile <folder>` drops dancers onto each other.
+        if let i = args.firstIndex(of: "--pile"), i + 1 < args.count {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Task {
+                var stages = [0, 9].map { StageScene(CharacterSculptor.build(CharacterSpec.roster[$0])) }
+                for spec in CharacterSpec.realistic {
+                    if case let .model(model) = spec.look, let scene = try? await ModelLibrary.scene(model.url), let rig = try? ModelRig(scene: scene) { stages.append(StageScene(rig: rig)) }
+                }
+                pile(stages, to: folder)
+                NSApp.terminate(nil)
+            }
+            return true
+        }
         // `--contact <folder>` draws only what dancers do to each other, and what a hard throw does to them.
         if let i = args.firstIndex(of: "--contact"), i + 1 < args.count {
             let folder = URL(fileURLWithPath: args[i + 1])
@@ -156,12 +170,12 @@ enum RenderSheet {
         let fight = times.map { t -> NSImage in
             let pictures = [0, 1].map { side -> NSImage in
                 var f = Pastime.fight(side: side, wins: side == 0).frame(t)
-                f.pose.spin = side == 0 ? 72 : -72
+                f.pose.spin = side == 0 ? Pastime.squareUp : -Pastime.squareUp
                 stages[side].update(f.pose, expression: f.expression, squash: 0, height: 0, dt: 0)
                 return Snapshot.render(stages[side], side: 420)
             }
             return NSImage(size: NSSize(width: 420, height: 420), flipped: false) { _ in
-                let metre = 420 / 2.6 * 0.8, far = [true, false].map { (0.36 + CGFloat(Pastime.thrown(t, wins: $0))) * metre }
+                let metre = 420 / 2.6 * 0.8, far = [true, false].map { (CGFloat(Pastime.Meeting.fight.gap) + CGFloat(Pastime.thrown(t, wins: $0))) * metre }
                 pictures[0].draw(in: NSRect(x: 42 - far[0], y: 0, width: 336, height: 336))
                 pictures[1].draw(in: NSRect(x: 42 + far[1], y: 0, width: 336, height: 336))
                 return true
@@ -226,6 +240,51 @@ enum RenderSheet {
         }
         NSApp.terminate(nil)
         return true
+    }
+
+    /// One row for each: onto push-ups, a nap, somebody standing and somebody dancing, by two kinds of bodies.
+    private static func pile(_ stages: [StageScene], to folder: URL) {
+        var shots: [NSImage] = []
+        for (under, over) in [(0, 1), (2, 3), (3, 0)] where max(under, over) < stages.count {
+            for (pastime, wait, times) in [(Pastime.pushUps, 2.0, [0.15, 0.3, 0.45, 0.6, 0.9, 1.3, 1.6, 2.0, 5, 12]), (.nap, 4.0, [0.15, 0.3, 0.45, 0.6, 0.9, 1.3, 1.6, 2.0, 5, 12]), (nil, 1.0, [0.15, 0.3, 0.45, 0.6, 0.9, 1.3, 1.6, 2.0, 5, 6]), (nil, 1.0, [2, 2.3, 2.6, 3, 3.3, 3.6, 4, 4.3, 5, 6])] as [(Pastime?, Double, [Double])] {
+                let isDance = times[0] == 2
+                var below = BodySim(skeleton: stages[under].rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(700, 0), seed: 3)
+                var above = BodySim(skeleton: stages[over].rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(660, 0), seed: 5)
+                var world = BodySim.Surroundings(), time = 0.0
+                func step() {
+                    time += 1 / 60
+                    world.isDancing = isDance
+                    world.beat += 2.0 / 60
+                    below.isCarrying = above.ride != nil
+                    world.mounts = []
+                    below.step(1 / 60, world)
+                    world.mounts = below.mount("a").map { [$0] } ?? []
+                    above.step(1 / 60, world)
+                    if let landed = above.landedOn { below.carry(landed.force) }
+                }
+                if let pastime { below.begin(.pastime(pastime), asked: true) }
+                while time < wait { step() }
+                above.grab(.chest, at: above.screenPoint(stages[over].rig.skeleton.solve(above.pose)[.chest]))
+                let up = SIMD2(690, pastime == nil ? 440.0 : 260)
+                for _ in 0..<40 { above.drag(to: up); step() }
+                above.release(world)
+                time = 0
+                for shot in times {
+                    while time < shot { step() }
+                    let pictures = [(below, under), (above, over)].map { sim, i in
+                        stages[i].hidesFloor = sim.ride != nil
+                        stages[i].update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60)
+                        return (Snapshot.render(stages[i], side: 420), sim.position - sim.camera.floorPoint)
+                    }
+                    let order = above.ride?.mount.kind == .shoulders ? [1, 0] : [0, 1]
+                    shots.append(NSImage(size: NSSize(width: 560, height: 560), flipped: false) { _ in
+                        for i in order { pictures[i].0.draw(in: NSRect(x: pictures[i].1.x - 420, y: pictures[i].1.y + 20, width: 420, height: 420)) }
+                        return true
+                    })
+                }
+            }
+        }
+        save(shots, columns: 10, side: 230, to: folder.appending(path: "pile.png"))
     }
 
     /// Spinning around together, putting hands up, and each kind of injury standing and walking.
@@ -478,6 +537,46 @@ enum RenderSheet {
                 studio.start(AppModel.shared.addFromPhoto)
             }
         }
+        // `--wardrobe 6` opens the wardrobe of the first dancer in the library after so many seconds. With `--tailor` it also makes
+        // them an outfit, from pictures of themselves in place of OpenAI's drawings. `--clip 6` opens the clip maker, and `--film <folder>` also films.
+        func seconds(_ name: String) -> Double? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } }
+        if let wait = seconds("--wardrobe") { Task {
+            let app = AppModel.shared
+            try? await Task.sleep(for: .seconds(wait))
+            guard let mine = app.imported.first else { return }
+            app.openWardrobe(mine.id)
+            guard args.contains("--tailor"), let rig = try? ModelRig(scene: await ModelLibrary.scene(mine.url)) else { return }
+            let drawings = ReferenceShots.take(rig)
+            PretendOpenAI.script.withLock { $0.drawings = drawings; $0.delay = 2 }
+            app.studio.pretend()
+            try? await Task.sleep(for: .seconds(1))
+            app.tailor.wish = Tailor.ideas[0].wish
+            app.makeOutfit()
+        } }
+        if let wait = seconds("--clip") { Task {
+            try? await Task.sleep(for: .seconds(wait))
+            AppModel.shared.openClipMaker(CharacterSpec.roster[0].id)
+        } }
+        // `--film <folder>` films a short clip of every kind, with every background.
+        if let i = args.firstIndex(of: "--film"), i + 1 < args.count { Task {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (n, backdrop) in Backdrop.allCases.enumerated() {
+                let maker = ClipMaker(CharacterSpec.roster[n], bpm: 120), started = Date()
+                guard let stage = try? await AppModel.shared.stage(for: maker.spec) else { continue }
+                maker.open(stage)
+                maker.backdrop = backdrop; maker.seconds = 8
+                maker.kind = n == 1 ? .gif : .video; maker.shape = n == 1 ? .square : .tall
+                do {
+                    let file = try await maker.film(), to = folder.appending(path: "\(backdrop.rawValue).\(file.pathExtension)")
+                    try? FileManager.default.removeItem(at: to)
+                    try FileManager.default.moveItem(at: file, to: to)
+                    print("filmed \(to.lastPathComponent), \(maker.frames) frames in \(Date().timeIntervalSince(started)) s")
+                } catch { print("failed:", error.localizedDescription) }
+                maker.close()
+            }
+        } }
+        if args.contains("--party") { AppModel.shared.partyLights = true; AppModel.shared.danceMode = .always }
         // `--line-up 8` presses that button after so many seconds.
         if let i = args.firstIndex(of: "--line-up"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task { try? await Task.sleep(for: .seconds(wait)); AppModel.shared.lineUp() } }
         // `--spin 6` has two of them spin around together after so many seconds.
@@ -498,6 +597,34 @@ enum RenderSheet {
             try? await Task.sleep(for: .seconds(10))
             pair[0].move(to: from)
         } }
+        // `--pile-up 6` has one do push-ups after so many seconds, and drops a second on them and a third on that one's shoulders.
+        if let wait = seconds("--pile-up") { Task {
+            let app = AppModel.shared, ids = CharacterSpec.roster.prefix(3).map(\.id)
+            for id in ids { await app.add(id) }
+            try? await Task.sleep(for: .seconds(wait))
+            app.dancers[ids[0]]?.follow(.start(.pushUps), asked: true)
+            for (id, high) in [(ids[1], 1.6), (ids[2], 3.0)] {
+                try? await Task.sleep(for: .seconds(2.5))
+                if let below = app.dancers[ids[0]] { app.dancers[id]?.dangle(x: below.centreX + 20, high: high) }
+            }
+        } }
+        // `--troupe 3` has that many on the desktop.
+        if let i = args.firstIndex(of: "--watch"), i + 1 < args.count { AppModel.shared.news.add(app: args[i + 1]) }
+        if let down = seconds("--scroll") { Task {
+            try? await Task.sleep(for: .seconds(6))
+            func scroll(_ v: NSView) { if let s = v as? NSScrollView { s.contentView.scroll(to: NSPoint(x: 0, y: down)); s.reflectScrolledClipView(s.contentView) } else { v.subviews.forEach(scroll) } }
+            NSApp.windows.filter { $0.title.contains("Settings") }.compactMap(\.contentView).forEach(scroll)
+        } }
+        if let wait = seconds("--claude") { Task {
+            try? await Task.sleep(for: .seconds(wait))
+            AppModel.shared.news.pretend([
+                SessionEvent("PermissionRequest", session: "a", folder: "/Projects/Dancify", tool: "Bash", from: .codex),
+                SessionEvent("Stop", session: "b", folder: "/Projects/Website", lastMessage: "**All 114 tests pass.** The new checkout page is ready for you to try on the test server, with the wording you asked for."),
+            ])
+        } }
+        if let count = seconds("--troupe") { Task { for spec in CharacterSpec.roster.prefix(Int(count)) { await AppModel.shared.add(spec.id) } } }
+        if args.contains("--closed") { Task { try? await Task.sleep(for: .seconds(2)); NSApp.windows.filter { $0.title == "Dancify" }.forEach { $0.close() } } }
+        if args.contains("--always") { AppModel.shared.danceMode = .always }
         // `--reopen 5` closes the gallery after so many seconds, and opens the app again two seconds later.
         if let i = args.firstIndex(of: "--reopen"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task {
             try? await Task.sleep(for: .seconds(wait))
@@ -516,20 +643,41 @@ enum RenderSheet {
             for (n, window) in NSApp.windows.enumerated() where window.isVisible {
                 guard let view = window.contentView, view.bounds.width > 100 else { continue }
                 let rep: NSBitmapImageRep?
-                if let scene = view as? SCNView {
+                if let stage = view as? StageCanvas {
+                    rep = stage.picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
+                } else if let scene = view as? SCNView {
                     rep = scene.snapshot().tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
                 } else {
                     let frame = view.superview ?? view
                     rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds)
-                    if let rep { frame.cacheDisplay(in: frame.bounds, to: rep) }
+                    if let rep {
+                        frame.cacheDisplay(in: frame.bounds, to: rep)
+                        // Metal draws past that.
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                        for scene in stages(in: frame) { scene.snapshot().draw(in: scene.convert(scene.bounds, to: nil)) }
+                        NSGraphicsContext.restoreGraphicsState()
+                    }
                 }
                 try? rep?.representation(using: .png, properties: [:])?.write(to: folder.appending(path: "\(mark)window\(n).png"))
             }
-            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\nicons: \(AppModel.shared.icons.status) \(AppModel.shared.icons.icons)\ndoing: \(AppModel.shared.dancers.map { "\($0.key): \($0.value.doing)" })\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
+            // All of them the way they stand on the desktop.
+            let cast = AppModel.shared.dancers.values.map(\.picture).sorted { $0.order > $1.order }
+            if let all = cast.map(\.frame).reduce(nil, { a, b in a.map { $0.union(b) } ?? b }) {
+                let picture = NSImage(size: all.size, flipped: false) { rect in
+                    NSColor(white: 0.8, alpha: 1).setFill(); rect.fill()
+                    for c in cast { c.image.draw(in: c.frame.offsetBy(dx: -all.minX, dy: -all.minY)) }
+                    return true
+                }
+                try? picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])?.write(to: folder.appending(path: "\(mark)desktop.png"))
+            }
+            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\nicons: \(AppModel.shared.icons.status) \(AppModel.shared.icons.icons)\ndoing: \(AppModel.shared.dancers.map { "\($0.key): \($0.value.doing)" })\nbubble: \(AppModel.shared.bubble.status)\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
           }
         }
         return true
     }
+
+    private static func stages(in view: NSView) -> [SCNView] { view.subviews.flatMap { ($0 as? SCNView).map { [$0] } ?? stages(in: $0) } }
 
     /// Trial runs don't depend on what is in front. `--away 5,12` works in another app between those seconds; `--away real` looks at the real one.
     private static let started = Date()

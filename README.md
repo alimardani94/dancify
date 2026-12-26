@@ -16,9 +16,15 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 - **Recognises rhythms.** It picks out Arabic (maqsum, baladi, saidi), the Persian 6/8, reggaeton and swing by itself, and switches to matching moves. Choose any other style yourself.
 - **Dancers from photos (experimental).** Turn a photo of yourself into a 3D dancer, with your own OpenAI key.
 - **Your own dancers.** Add a rigged 3D person, or a recorded dance for everyone to perform.
+- **A wardrobe.** Give the dancers you added another name, a favourite move, and new outfits drawn by AI. Switch between outfits whenever you like.
+- **Share them.** Send a dancer to a friend with all their outfits, or export the 3D model.
+- **Clips.** Film any dancer as a video, a GIF or a picture, in front of a synthwave sunset, under a mirror ball, or with no background at all.
+- **Party Lights.** Coloured lights and a glowing floor that pump with the drums, and confetti when the drop comes.
+- **They tell you when something needs you.** When a Claude Code or Codex session on your Mac waits for your permission or finishes a longer task, a dancer knocks on the screen and says so. They can also watch the apps that matter to you, such as Mail or Slack, for new messages. All of it is off until you turn it on.
 - **Out of your way, if you like.** Turn on *Move to the corners* in Settings, and when you switch to another app they walk to the bottom corners and shrink. Back on the desktop, they return to their spots.
 - **A life without music.** They nap, juggle, drink coffee, take selfies, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other, blow kisses, or take each other by the hands and spin around.
 - **They mind each other.** Bump one dancer into another and they back off with their hands up. Put them down gently next to each other and they spin around together.
+- **They land on each other.** Drop a dancer on somebody who is doing push-ups or napping and they sit on their back. Drop them on somebody standing and they end up on their shoulders. They stay there until the one below gets up or you ask them down.
 - **Throws have consequences.** Throw a dancer too hard and they end up with a bandaged head, arm or leg. They limp and sit out the dancing until they feel better, in about half a minute at most.
 - **They climb your desktop.** Turn on *Climb onto files and folders* in Settings, and they climb up your icons, sit on top with their legs dangling, and hop down again.
 
@@ -28,7 +34,7 @@ macOS 14.4 or later, on an Apple silicon or Intel Mac.
 
 ## Install
 
-1. Download `Dancify-1.3.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
+1. Download `Dancify-1.4.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
 2. Open it and drag **Dancify** to **Applications**.
 3. Open Dancify. The app isn't notarised by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down to the message about Dancify, and click **Open Anyway**.
 
@@ -60,12 +66,13 @@ Or open `Dancify.xcodeproj` in Xcode and press Run.
 | Throw them hard | They get hurt, and need a while to recover |
 | Carry one into another | The other backs off, hands up |
 | Put one down gently after that | The two spin around together |
+| Drop one on top of another | They land on the shoulders, or on the back of somebody doing push-ups or napping, and stay there |
 | Click | They react to the poke |
 | Double-click | High five |
 | Stroke their head | They lean into it |
 | Wave the pointer near them | They wave back |
 | Scroll or Option-drag | Turns them round |
-| Right-click | Ask for a move, a pastime such as a nap or juggling, or something with a neighbour: a fight, a scare, a chat, a blown kiss or a spin |
+| Right-click | Ask for a move, a pastime such as a nap or juggling, or something with a neighbour: a fight, a scare, a chat, a blown kiss or a spin. Also changes their outfit and makes a clip |
 | ⌃⌥D | Hides or shows everyone, from any app |
 
 **How to Play**, the question mark in the gallery, shows this list in the app. **Line Up and Dance Together**, in the menu bar and under **Everyone** in the gallery, puts everyone in a row doing the same routine.
@@ -77,8 +84,9 @@ Dance style and size are at the bottom of the gallery. For everything else, open
 - the size of the dancers, and whether they stay in front of windows
 - when they dance, and in which style: matched to the music, or one of the 15 styles
 - whether they all dance the same routine
-- gravity, and extra-smooth dancing
+- gravity, and extra-smooth dancing, which uses more power
 - climbing onto files and folders (off until you turn it on)
+- what the dancers tell you about: Claude Code, Codex, and apps you choose
 - moving to the corners while you work in another app (off until you turn it on), or hiding in full-screen apps
 - pausing when the battery is below 15%
 - opening at login
@@ -87,6 +95,7 @@ Dance style and size are at the bottom of the gallery. For everything else, open
 
 Click **Add** in the gallery, or drop a file onto it.
 
+- **From a friend:** a `.dancer` file. Double-clicking it in the Finder works too.
 - **Formats:** `.glb`, Collada (`.dae`) and USD (`.usdz`, `.usdc`, `.usda`), or a folder, `.zip` or `.rar` with one inside.
 - **People** need a human skeleton with skin weights. [Mixamo](https://www.mixamo.com) characters downloaded as Collada work well.
 - **Recorded dances** are files with an animated skeleton. Everyone can perform them.
@@ -109,6 +118,35 @@ The result is a rigged `.glb` with Mixamo bone names, kept in `~/Library/Applica
 - **Your photos** go to OpenAI, without their location and other details. Only use photos of yourself, or of people who agreed to it.
 - **What to expect:** the front looks best. Fingers are joined, faces don't move, and wide skirts or loose long hair can look stiff.
 
+## New outfits
+
+Point at a dancer you added, click **…** and choose **Edit and Change Clothes…**. Pick an idea such as *Disco Night*, or describe the clothes yourself, and click **Make Outfit**.
+
+This works like making a dancer from a photo, with the same OpenAI key: three drawings, billed to your OpenAI account, and a new body built on your Mac. It takes a few minutes. Each outfit is kept next to the original, which never changes. Deleting an outfit moves it to the Trash.
+
+- **Pictures of the dancer go to OpenAI**: their drawings, or if they have none, pictures Dancify takes of them. Only do this with yourself, or with adults who agreed to it.
+- **The clothes are always ordinary, complete ones.** Dancify asks for nothing see-through or revealing.
+- **A new outfit is a new drawing**, so the face can come out slightly different.
+- **Elara and Officer Reed** have no wardrobe and can't be shared. The licence of one rules out AI, and that of the other isn't confirmed.
+
+## Sharing dancers and clips
+
+- **Share…** sends a `.dancer` file over AirDrop, Messages or Mail. It holds the 3D models, pictures, name and favourite move. Your photos, the drawings and your key stay on your Mac. The other person needs Dancify too.
+- **Export** saves the same file, or the 3D model for apps such as Blender.
+- **Make a Clip…** films any dancer for 4, 8 or 15 seconds, tall for stories or square. Videos follow the tempo of what is playing and have no sound, so you can put your own song under them.
+
+A dancer made from a photo looks like the person in it. Ask them before you pass it on.
+
+## When something needs you
+
+Open Settings and look under **Tell Me When Something Needs Me**. A dancer you can see gets a speech bubble, and a click on it brings the right app to the front. With nobody in sight, the bubble appears in the corner of the screen.
+
+- **Claude Code:** a session needs your permission, has a question or a plan for you, had to stop, or finished a task that took longer than 20 seconds. This adds hooks to `~/.claude/settings.json`, next to anything already in there. The first time, a copy of the old file is kept beside it.
+- **Codex:** a session needs your approval, or finished a task that took longer than 20 seconds. This adds hooks to `~/.codex/hooks.json`. Codex runs them only after you trust them: type `/hooks` in Codex, or look under Hooks in the settings of its app.
+- **Other apps:** the number on an app's icon in the Dock went up. Dancify sees that number and nothing else. Apps that show no number can't be watched.
+
+Turning a switch off takes its hooks out again. The hooks leave a short note in Dancify's own folder, which is read once and deleted. Nothing leaves your Mac. Sessions in the cloud can't be followed, because neither Claude Code nor Codex runs these hooks there.
+
 ## How it works
 
 | Folder | What's inside |
@@ -116,9 +154,11 @@ The result is a rigged `.glb` with Mixamo bone names, kept in `~/Library/Applica
 | `Dancify/Audio` | System audio tap, beat and tempo tracking, mood, and rhythm style |
 | `Dancify/Dance` | The moves, choosing between them, fights and other pastimes |
 | `Dancify/Character` | The characters modelled in code, skeleton, and hair |
-| `Dancify/Create` | Making a dancer from photos: the OpenAI client, the prompt, and the 3D body |
-| `Dancify/Models` | Loading models, fitting them to the dancers' skeleton, and recorded dances |
-| `Dancify/Stage` | The transparent windows, falling, dragging and gestures |
+| `Dancify/Create` | Making a dancer from photos and new outfits: the OpenAI client, the prompts, and the 3D body |
+| `Dancify/Clip` | Filming a dancer: the backgrounds, and writing videos, GIFs and pictures |
+| `Dancify/Models` | Loading models, fitting them to the dancers' skeleton, `.dancer` files, and recorded dances |
+| `Dancify/Stage` | The transparent windows, drawing, falling, landing on each other, dragging, gestures and party lights |
+| `Dancify/News` | Following Claude Code, Codex and other apps, and the speech bubble |
 | `Dancify/UI`, `Dancify/App` | The gallery, settings, menu bar and app setup |
 
 Each move is a function from the beat to a pose, so everything stays on the beat at any tempo.

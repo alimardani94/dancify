@@ -33,11 +33,16 @@ struct SettingsView: View {
                 }
                 StylePicker()
                 Toggle("Everyone dances the same routine", isOn: $model.inSync)
+                Toggle(isOn: $model.partyLights) {
+                    Text("Party lights")
+                    Text("Coloured lights on the beat, and confetti when the music drops.")
+                }
                 Toggle(isOn: $model.extraSmooth) {
                     Text("Extra-smooth dancing")
                     Text("Uses more power.")
                 }
             }
+            NewsSection(news: model.news)
             Section("While You Work") {
                 Toggle(isOn: $model.makesRoom) {
                     Text("Move to the corners")
@@ -58,6 +63,76 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460, height: 640)
+    }
+}
+
+/// What a dancer speaks up about.
+private struct NewsSection: View {
+    @Bindable var news: NewsDesk
+
+    var body: some View {
+        Section {
+            ForEach(Assistant.allCases, id: \.self) { assistant in
+                Toggle(isOn: Binding { news.followed.contains(assistant) } set: { news.follow(assistant, $0) }) {
+                    Text(assistant.product)
+                    Text(detail(assistant))
+                }
+                .disabled(!news.isInstalled(assistant) && !news.followed.contains(assistant))
+            }
+            LabeledContent {
+                Menu("Add App") {
+                    ForEach(running, id: \.0) { id, name in Button(name) { news.add(app: id) } }
+                    Divider()
+                    Button("Other…") { choose() }
+                }
+                .fixedSize()
+            } label: {
+                Text("Other apps")
+                Text("Mail, messages or anything else that shows a number in the Dock. Dancify sees the number, never what is in there.")
+            }
+            ForEach(news.apps, id: \.self) { id in
+                LabeledContent {
+                    Button("Remove", systemImage: "minus.circle.fill") { news.remove(app: id) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                } label: {
+                    HStack {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 18, height: 18)
+                            Text(FileManager.default.displayName(atPath: url.path))
+                        } else { Text(id) }
+                    }
+                }
+            }
+            Toggle("Play a sound", isOn: $news.hasSound)
+            Button("Show an Example") { news.pretend([SessionEvent("PermissionRequest", session: "example", folder: "/Example Project", tool: "Bash")]) }
+        } header: {
+            Text("Tell Me When Something Needs Me")
+        } footer: {
+            Text("A dancer speaks up, and a click on the bubble takes you there. Sessions in the cloud can’t be followed.")
+        }
+    }
+
+    private func detail(_ assistant: Assistant) -> String {
+        if let problem = news.problems[assistant] { return problem }
+        if !news.isInstalled(assistant) { return "Hasn’t been used on this Mac yet." }
+        return switch assistant {
+        case .claude: "When a session needs your permission, has a question or finishes a longer task. Adds hooks to ~/.claude/settings.json."
+        case .codex: "When a session needs your approval or finishes a longer task. Adds hooks to ~/.codex/hooks.json, which Codex asks you to trust: type /\u{2060}hooks there, or look under Hooks in its settings."
+        }
+    }
+
+    /// The apps that are open, by name.
+    private var running: [(String, String)] {
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current }
+            .compactMap { app in app.bundleIdentifier.flatMap { news.apps.contains($0) || $0 == "com.apple.finder" ? nil : ($0, app.localizedName ?? $0) } }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard panel.runModal() == .OK, let id = panel.url.flatMap(Bundle.init(url:))?.bundleIdentifier else { return }
+        news.add(app: id)
     }
 }
 

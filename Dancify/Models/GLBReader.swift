@@ -441,10 +441,11 @@ struct GLBReader {
         guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let side = max(properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, properties?[kCGImagePropertyPixelHeight] as? Int ?? 0)
-        guard side > 2048 else { return CGImageSourceCreateImageAtIndex(source, 0, nil) }
-        // A dancer is a few hundred points tall; bigger pictures only cost memory.
+        // A dancer is a few hundred points tall; bigger pictures only cost memory. With one for each part of the body, half the size will do.
+        let most = (file.images?.count ?? 0) > 3 ? 1024 : 2048
+        guard side > most else { return CGImageSourceCreateImageAtIndex(source, 0, nil) }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2048,
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: most,
         ] as CFDictionary)
     }
 

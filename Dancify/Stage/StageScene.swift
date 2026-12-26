@@ -38,6 +38,16 @@ final class StageScene {
     private lazy var props = PropBox(in: scene.rootNode)
     private lazy var bandage = Bandage(in: scene.rootNode)
     private var isBandaged = false
+    private let key: SCNLight
+    private lazy var lights = PartyLights(in: scene.rootNode)
+    private lazy var confetti = Confetti(in: scene.rootNode)
+    private var isLit = false
+    /// Confetti is in the air.
+    private(set) var isRaining = false
+    /// Set while there is a party, and kept up with the music.
+    var party: PartyBeat?
+    /// Neither shadow nor glow, for a GIF without a background: it can't hold anything half see-through.
+    var hidesFloor = false { didSet { if hidesFloor != oldValue { shadow.isHidden = hidesFloor; lights.hidesPool = hidesFloor } } }
 
     convenience init(_ character: CharacterMesh) { self.init(rig: CharacterRig(character)) }
 
@@ -57,6 +67,7 @@ final class StageScene {
         cameraNode.simdOrientation = StageCamera.orientation
         scene.rootNode.addChildNode(cameraNode)
 
+        let scene = scene
         func light(_ intensity: CGFloat, _ color: NSColor, from: V3) -> SCNLight {
             let l = SCNLight()
             l.type = .directional
@@ -69,7 +80,7 @@ final class StageScene {
             scene.rootNode.addChildNode(n)
             return l
         }
-        let key = light(820, NSColor(srgbRed: 1, green: 0.96, blue: 0.90, alpha: 1), from: V3(-2.2, 4.2, 3.6))
+        key = light(820, NSColor(srgbRed: 1, green: 0.96, blue: 0.90, alpha: 1), from: V3(-2.2, 4.2, 3.6))
         key.castsShadow = true
         key.shadowMapSize = CGSize(width: 1024, height: 1024)
         key.shadowSampleCount = 8
@@ -110,7 +121,19 @@ final class StageScene {
         shadow.simdScale = V3(w, 0.46, 1)
         let lift = height + max(0, min(s[.footL].y, s[.footR].y) - 0.1)
         shadow.opacity = CGFloat(max(0, 1 - lift * 2.2))
+        if party != nil || isLit {
+            // The white light steps back, or it would wash the colours out.
+            key.intensity = party == nil ? 820 : 520
+            lights.update(party, at: V3(shadow.simdPosition.x, 0, shadow.simdPosition.z), share: Float(shadow.opacity))
+            isLit = party != nil
+        }
+        if isRaining { isRaining = confetti.update(dt) }
     }
+
+    /// Confetti all over.
+    func celebrate() { confetti.launch(); isRaining = true }
+    /// Clears away what is left of it.
+    func calm() { if isRaining { isRaining = confetti.update(Confetti.length) } }
 
     // MARK: Chair
 

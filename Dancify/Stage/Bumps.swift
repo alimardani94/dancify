@@ -30,6 +30,8 @@ struct Bumps: Sendable {
     }
     private struct Pair: Hashable { let a: String, b: String }
 
+    /// Held or flying this many metres above somebody's feet is over their head, on the way to land on them.
+    static let overhead = 0.8
     /// In metres: closer than `near` is a bump, and further than `apart` ends it.
     static let near = 0.45, apart = 0.62
     private var last: [String: SIMD2<Double>] = [:]
@@ -72,6 +74,8 @@ struct Bumps: Sendable {
                     continue
                 }
                 guard far < Self.near, high < 1.3 else { continue }
+                let upper = gap.y > 0 ? b : a
+                if high > Self.overhead, upper.footing == .held || upper.footing == .air { continue }
                 touching.insert(pair)
                 // Only if somebody moved: not when they arrive in the same spot, or only grew.
                 guard let wasA = last[a.id], let wasB = last[b.id], dt > 0 else { continue }

@@ -11,8 +11,10 @@ struct DancifyApp: App {
         }
         .defaultSize(width: 820, height: 680)
 
-        MenuBarExtra("Dancify", systemImage: "figure.dance", isInserted: .constant(!AppDelegate.isTesting)) {
+        MenuBarExtra(isInserted: .constant(!AppDelegate.isTesting)) {
             MenuContent().environment(model)
+        } label: {
+            MenuIcon().environment(model)
         }
 
         Settings { SettingsView().environment(model) }
@@ -41,6 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    /// Dancers opened from the Finder, or straight from AirDrop.
+    func application(_ application: NSApplication, open files: [URL]) {
+        guard !Self.isTesting else { return }
+        AppModel.shared.importModels(files.filter(\.isFileURL))
+        if let open = AppModel.shared.openGallery { open() } else { AppModel.shared.wantsGallery = true }
+    }
+
     /// Two copies would double the work and put two sets of dancers on the desktop.
     @MainActor private func handOverToRunningCopy() -> Bool {
         #if DEBUG
@@ -67,6 +76,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { AppModel.shared.music.stop() }
 }
 
+/// Always there, unlike the gallery: opened with a dancer from the Finder, Dancify starts without any window.
+private struct MenuIcon: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Label("Dancify", systemImage: "figure.dance").onAppear {
+            model.openGallery = { [openWindow] in
+                openWindow(id: "gallery")
+                NSApp.activate()
+            }
+            if model.wantsGallery { model.wantsGallery = false; model.openGallery?() }
+        }
+    }
+}
+
 private struct MenuContent: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -83,6 +108,7 @@ private struct MenuContent: View {
             Section("Characters") { toggles(CharacterSpec.roster) }
         }
         StylePicker()
+        Toggle("Party Lights", isOn: $model.partyLights)
         Divider()
         Button(model.isHidden ? "Show Dancers" : "Hide Dancers") { model.isHidden.toggle() }.keyboardShortcut("d", modifiers: [.control, .option])
         Button("Drop Everyone from the Top") { model.dropEveryone() }.disabled(model.onStage.isEmpty)

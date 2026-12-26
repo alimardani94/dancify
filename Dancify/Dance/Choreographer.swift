@@ -110,7 +110,7 @@ struct Choreographer: Sendable {
         }
     }
 
-    let signature: Move
+    var signature: Move
     private let seed: UInt64
     private var skips = 0
     private var current: Part

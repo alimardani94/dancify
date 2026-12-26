@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SceneKit
+import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class AppModel {
@@ -25,13 +26,20 @@ final class AppModel {
     /// On their way to the desktop, but still being loaded.
     private(set) var arriving: Set<String> = []
     var showsGuide = false
-    /// Set by the gallery the first time it opens.
+    /// Set by the menu bar icon as soon as it is there.
     @ObservationIgnored var openGallery: (() -> Void)?
+    /// Somebody asked for the gallery before that.
+    @ObservationIgnored var wantsGallery = false
     /// Recordings of real dancers the user added.
     private(set) var dances: [RecordedDance] = ModelLibrary.loadDances()
     var importError: String?
     /// Makes dancers out of photos.
     let studio = PhotoStudio()
+    /// Makes new outfits for the dancers the user added.
+    let tailor = Tailor()
+    /// Whose wardrobe is open, and who is being filmed.
+    var editing: String?
+    var filming: String?
     var cast: [CharacterSpec] { imported.map(\.spec) + CharacterSpec.realistic + CharacterSpec.roster }
     var isHidden = false { didSet { showOrHide() } }
     /// Set while the dancers keep out of the way by themselves.
@@ -64,11 +72,16 @@ final class AppModel {
     var gravity: Bool { didSet { save("gravity", gravity) } }
     /// Dance at 60 frames a second instead of 30, at about twice the processor use.
     var extraSmooth: Bool { didSet { save("extraSmooth", extraSmooth) } }
+    /// Coloured lights on the beat, and confetti on a drop.
+    var partyLights: Bool { didSet { save("partyLights", partyLights) } }
     var onTop: Bool { didSet { save("onTop", onTop); dancers.values.forEach { $0.setOnTop(onTop) }; lookAround() } }
 
     /// Which way each dancer was last turned, in degrees.
     @ObservationIgnored private var facings: [String: Float]
     @ObservationIgnored private(set) var dancers: [String: DesktopDancer] = [:]
+    /// News from Claude Code and other apps, for a dancer to pass on.
+    let news = NewsDesk()
+    @ObservationIgnored private(set) lazy var bubble = SpeechBubble(news)
     @ObservationIgnored private var meshes: [String: CharacterMesh] = [:]
     @ObservationIgnored private var ticker: DisplayTicker?
     @ObservationIgnored private var shortcut: HideShortcut?
@@ -89,6 +102,7 @@ final class AppModel {
         hidesInFullScreen = d.bool(forKey: "hidesInFullScreen")
         makesRoom = d.bool(forKey: "makesRoom")
         climbsIcons = d.bool(forKey: "climbsIcons")
+        partyLights = d.bool(forKey: "partyLights")
         style = MusicStyle(rawValue: d.string(forKey: "style") ?? "")
         facings = (d.dictionary(forKey: "facings") as? [String: Double])?.mapValues(Float.init) ?? [:]
     }
@@ -124,15 +138,36 @@ final class AppModel {
         #else
         let showsGuideNow = !UserDefaults.standard.bool(forKey: "hasSeenGuide")
         #endif
+        news.onChange = { [weak self] in self?.pass(on: $0) }
+        #if DEBUG
+        if !RenderSheet.isCapturing { news.start() }
+        #else
+        news.start()
+        #endif
         if showsGuideNow { showsGuide = true; save("hasSeenGuide", true) }
         ticker = DisplayTicker { [weak self] dt in self?.tick(dt) }
         let returning = UserDefaults.standard.stringArray(forKey: "onStage") ?? ["nova"]
         Task {
             // The ones who were on stage last time come back first.
             for id in returning { await add(id); try? await Task.sleep(for: .milliseconds(250)) }
-            for spec in cast where thumbnails[spec.id] == nil { await prepareThumbnail(spec.id) }
+            for spec in cast where thumbnails[spec.id] == nil { await prepareThumbnail(spec.id); meshes[spec.id] = nil }
         }
     }
+
+    // MARK: News
+
+    /// Has somebody who can be seen say what is going on.
+    private func pass(on new: [Notice]) {
+        // In full screen it waits, like everything else.
+        guard !news.notices.isEmpty, pause != .fullScreen else { return bubble.hide() }
+        let speaker = bubble.speaker.flatMap { canSpeak($0) ? $0 : nil } ?? onStage.first { canSpeak($0) && dancers[$0]!.canAnnounce } ?? onStage.first(where: canSpeak)
+        bubble.show(from: speaker)
+        guard let speaker, let dancer = dancers[speaker] else { return }
+        if let first = new.first { dancer.announce(first) }
+        dancer.carry(bubble)
+    }
+
+    private func canSpeak(_ id: String) -> Bool { !isOutOfSight && dancers[id]?.isSeen == true }
 
     func isOnStage(_ id: String) -> Bool { onStage.contains(id) }
 
@@ -145,7 +180,7 @@ final class AppModel {
         onStage.append(id)
         save("onStage", onStage)
         arriving.insert(id)
-        defer { arriving.remove(id) }
+        defer { arriving.remove(id); meshes[id] = nil }   // the shape is on stage by now
         await prepareThumbnail(id)
         let stage: StageScene
         do { stage = try await self.stage(for: spec) } catch {
@@ -165,6 +200,7 @@ final class AppModel {
         onStage.removeAll { $0 == id }
         save("onStage", onStage)
         dancers.removeValue(forKey: id)?.close()
+        if bubble.speaker == id { pass(on: []) }
         arrange()
     }
 
@@ -229,6 +265,7 @@ final class AppModel {
         do {
             let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
             try takePortrait(stage, of: model)
+            model.save(studio.sketcher.references, of: nil)
             try ModelLibrary.save(imported + [model])
         } catch {
             try? FileManager.default.removeItem(at: model.folder)
@@ -238,10 +275,142 @@ final class AppModel {
         await add(model.id)
     }
 
+    // MARK: Changing dancers
+
+    func model(_ id: String?) -> ImportedModel? { imported.first { $0.id == id } }
+
+    private func update(_ id: String, _ change: (inout ImportedModel) -> Void) throws {
+        guard let i = imported.firstIndex(where: { $0.id == id }) else { return }
+        var all = imported
+        change(&all[i])
+        guard all != imported else { return }
+        try ModelLibrary.save(all)
+        imported = all
+    }
+
+    func rename(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            try update(id) { $0.name = String(name.prefix(28)) }
+            if let spec = model(id)?.spec { dancers[id]?.become(spec) }
+        } catch { importError = error.localizedDescription }
+    }
+
+    func setFavourite(_ id: String, _ move: Move) {
+        do {
+            try update(id) { $0.favourite = move.rawValue }
+            guard let spec = model(id)?.spec else { return }
+            dancers[id]?.become(spec)
+            dancers[id]?.show(move)
+        } catch { importError = error.localizedDescription }
+    }
+
+    /// Puts on another outfit, or the original with nil. Whoever is on the desktop changes on the spot.
+    func wear(_ outfit: ImportedModel.Outfit.ID?, _ id: String) async {
+        guard var dressed = model(id), dressed.wearing != outfit, !arriving.contains(id) else { return }
+        arriving.insert(id)
+        defer { arriving.remove(id) }
+        dressed.wearing = outfit
+        do {
+            // Loaded before anything is saved, so a damaged file changes nothing.
+            let stage = try await stage(for: dressed.spec)
+            try update(id) { $0.wearing = outfit }
+            guard let model = model(id) else { return }
+            if let picture = NSImage(contentsOf: model.thumbnail) { thumbnails[id] = picture } else { try takePortrait(stage, of: model) }
+            dancers[id]?.change(into: model.spec, stage: stage)
+        } catch { importError = "\(dressed.name) couldn’t change clothes. \(error.localizedDescription)" }
+    }
+
+    /// Has OpenAI make what the user wished for in the tailor.
+    func makeOutfit() {
+        guard let id = tailor.client?.id, let model = model(id) else { return }
+        guard let painter = studio.readyPainter() else { tailor.sketcher.problem = PhotoStudio.lostKey; return }
+        tailor.start(with: painter) {
+            let kept = DancerPrompt.View.allCases.reduce(into: [DancerPrompt.View: Data]()) { $0[$1] = try? Data(contentsOf: model.drawing($1, of: model.wearing)) }
+            if kept.count == DancerPrompt.View.allCases.count { return kept }
+            return ReferenceShots.take(try ModelRig(scene: try await ModelLibrary.scene(model.url)))
+        } deliver: { [self] file, drawings, name in
+            try await addOutfit(file, drawings: drawings, name: name, to: id)
+        }
+    }
+
+    /// Hangs a finished figure in a dancer's wardrobe and puts it on them.
+    func addOutfit(_ file: URL, drawings: [DancerPrompt.View: Data], name: String, to id: String) async throws {
+        guard var dressed = model(id) else { throw CancellationError() }      // deleted meanwhile
+        let outfit = ImportedModel.Outfit(name: name)
+        dressed.outfits = (dressed.outfits ?? []) + [outfit]
+        dressed.wearing = outfit.id
+        try FileManager.default.copyItem(at: file, to: dressed.url)
+        do {
+            try savePortrait(StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(dressed.url))), of: dressed)
+            dressed.save(drawings, of: outfit.id)
+            guard model(id) != nil else { throw CancellationError() }
+            try update(id) { $0.outfits = ($0.outfits ?? []) + [outfit] }
+        } catch {
+            files(of: outfit.id, dressed).forEach { try? FileManager.default.removeItem(at: $0) }
+            throw error
+        }
+        await wear(outfit.id, id)
+    }
+
+    /// Outfits cost money to make, so they go to the Trash rather than away for good.
+    func deleteOutfit(_ outfit: ImportedModel.Outfit.ID, of id: String) async {
+        if model(id)?.wearing == outfit { await wear(nil, id) }
+        guard let model = model(id), model.wearing != outfit else { return }
+        do {
+            try update(id) { $0.outfits?.removeAll { $0.id == outfit } }
+            for file in files(of: outfit, model) { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+        } catch { importError = error.localizedDescription }
+    }
+
+    private func files(of outfit: ImportedModel.Outfit.ID, _ model: ImportedModel) -> [URL] {
+        ([model.model(of: outfit), model.picture(of: outfit)] + DancerPrompt.View.allCases.map { model.drawing($0, of: outfit) }).filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    // MARK: Sharing
+
+    /// Asks where to, and saves the dancer with their wardrobe.
+    func export(_ id: String) {
+        guard let model = model(id) else { return }
+        save(as: "\(model.fileName).\(DancerFile.ending)", .dancer, title: "Export \(model.name)") { file in
+            Task.detached { try DancerFile(model).write(to: file) }
+        }
+    }
+
+    /// Only the 3D figure in the clothes they have on, for other programs.
+    func exportFigure(_ id: String) {
+        guard let model = model(id), model.isSingleFile else { return }
+        let source = model.url
+        save(as: "\(model.fileName).\(source.pathExtension)", UTType(filenameExtension: source.pathExtension) ?? .data, title: "Export 3D Model") { file in
+            Task.detached { try Data(contentsOf: source).write(to: file, options: .atomic) }
+        }
+    }
+
+    func save(as name: String, _ type: UTType, title: String, _ write: @escaping (URL) -> Task<Void, any Error>) {
+        let panel = NSSavePanel()
+        panel.title = title
+        panel.nameFieldStringValue = name
+        panel.allowedContentTypes = [type]
+        panel.canCreateDirectories = true
+        NSApp.activate()
+        panel.begin { [self] answer in
+            guard answer == .OK, let file = panel.url else { return }
+            Task {
+                do { try await write(file).value; NSWorkspace.shared.activateFileViewerSelecting([file]) } catch { importError = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Opens the gallery on somebody's wardrobe, or on the clip maker.
+    func openWardrobe(_ id: String) { openGallery?(); filming = nil; editing = id }
+    func openClipMaker(_ id: String) { openGallery?(); editing = nil; filming = id }
+
     /// Moves Dancify's copy to the Trash; the original download is untouched.
     func deleteModel(_ id: String) {
         guard let model = imported.first(where: { $0.id == id }) else { return }
         remove(id)
+        if editing == id { editing = nil }
         do {
             try ModelLibrary.save(imported.filter { $0.id != id })
             try FileManager.default.trashItem(at: model.folder, resultingItemURL: nil)
@@ -256,14 +425,19 @@ final class AppModel {
     }
 
     private func takePortrait(_ stage: StageScene, of model: ImportedModel) throws {
-        stage.update(model.spec.signature.pose(beat: 2.25, energy: 0.7), expression: .happy, squash: 0, height: 0, dt: 0)
-        let image = Snapshot.render(stage, side: 512)
-        thumbnails[model.id] = image
-        let png = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
-        try png?.write(to: model.thumbnail)
+        thumbnails[model.id] = try savePortrait(stage, of: model)
     }
 
-    private func stage(for spec: CharacterSpec) async throws -> StageScene {
+    /// In the clothes they have on.
+    @discardableResult private func savePortrait(_ stage: StageScene, of model: ImportedModel) throws -> NSImage {
+        stage.update(model.spec.signature.pose(beat: 2.25, energy: 0.7), expression: .happy, squash: 0, height: 0, dt: 0)
+        let image = Snapshot.render(stage, side: 512)
+        let png = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        try png?.write(to: model.thumbnail)
+        return image
+    }
+
+    func stage(for spec: CharacterSpec) async throws -> StageScene {
         if case let .model(model) = spec.look {
             return StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
         }
@@ -304,7 +478,41 @@ final class AppModel {
         }
     }
 
-    private func showOrHide() { dancers.values.forEach { $0.setHidden(isOutOfSight) } }
+    private func showOrHide() {
+        dancers.values.forEach { $0.setHidden(isOutOfSight) }
+        if !isOutOfSight { restack() }
+        pass(on: [])
+    }
+
+    /// Somebody came down on somebody else.
+    func land(_ dancer: DesktopDancer, on id: String, force: Float) {
+        guard let below = dancers[id] else { return }
+        below.carry(force)
+        dancer.stack(on: below)
+    }
+    /// Puts the windows of those on top of each other back in order.
+    func restack() { for d in fromTheBottom { if let below = d.rides.flatMap({ dancers[$0] }) { d.stack(on: below) } } }
+
+    /// How many are below this one.
+    private func storey(_ dancer: DesktopDancer) -> Int {
+        var n = 0, next = dancer.rides
+        while let id = next, n < dancers.count { n += 1; next = dancers[id]?.rides }
+        return n
+    }
+    /// Whoever carries somebody comes before the one on top.
+    private var fromTheBottom: [DesktopDancer] {
+        dancers.values.contains { $0.rides != nil } ? dancers.values.map { ($0, storey($0)) }.sorted { $0.1 < $1.1 }.map(\.0) : Array(dancers.values)
+    }
+    /// Those who can be landed on: nobody who already carries another, or is above this one.
+    private func mounts(for id: String, _ dancer: DesktopDancer) -> [Mount] {
+        guard dancer.needsMounts, dancers.count > 1 else { return [] }
+        return dancers.compactMap { other, d in
+            guard other != id, !dancers.contains(where: { $0.key != id && $0.value.rides == other }) else { return nil }
+            var next = d.rides, n = 0
+            while let below = next, n < dancers.count { if below == id { return nil }; n += 1; next = dancers[below]?.rides }
+            return d.mount
+        }
+    }
 
     #if DEBUG
     var places: [String: Int] { dancers.mapValues { Int($0.centreX) } }
@@ -408,8 +616,10 @@ final class AppModel {
             ticker?.rate = 15   // just enough to keep following the music
             return
         }
-        // Dancing reads well at 30. Falls and drags are fast, and need to keep up with the mouse.
-        let rate = extraSmooth || dancers.values.contains(where: \.isMovingFast) ? 60 : 30
+        // Dancing reads well at 30. Falls and drags are fast, and need to keep up with the mouse. Standing about needs less, and behind other windows only the time matters.
+        let isSaving = ProcessInfo.processInfo.isLowPowerModeEnabled, isFast = dancers.values.contains(where: \.isMovingFast)
+        let rate = !dancers.values.contains(where: \.isSeen) ? 15 : dancers.values.allSatisfy(\.isCalm) ? DesktopDancer.calmRate
+            : isSaving ? (isFast ? 30 : 20) : extraSmooth || isFast ? 60 : 30
         ticker?.rate = rate
         let always = danceMode == .always
         let isDancing = always || music.isPlaying
@@ -418,10 +628,22 @@ final class AppModel {
             for (id, order) in director.update(dt, everybody, isIdle: !isDancing) { dancers[id]?.follow(order, asked: director.hasRequest) }
         }
         mindEachOther(dt)
-        for dancer in dancers.values {
+        // One change to all the scenes, and then one picture of all of them.
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        let carriers = Set(dancers.values.compactMap(\.rides))
+        for dancer in fromTheBottom {
             dancer.tick(
-                dt, music: music, dances: dances, isDancing: isDancing, inSync: inSync, gravity: gravity, rate: rate)
+                dt, music: music, dances: dances, isDancing: isDancing, inSync: inSync, gravity: gravity, hasLights: partyLights,
+                mounts: mounts(for: dancer.id, dancer), isCarrying: carriers.contains(dancer.id))
         }
+        SCNTransaction.commit()
+        dancers.values.forEach { $0.paint() }
+        if let speaker = bubble.speaker {
+            // Whoever is left takes over.
+            if let dancer = dancers[speaker] { dancer.carry(bubble) } else { pass(on: []) }
+        }
+        Painter.shared.finish()
     }
 }
 
@@ -453,12 +675,21 @@ final class DisplayTicker: NSObject {
             self, selector: #selector(attach), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    /// Has to be called when done, since the display holds on to it.
+    func stop() {
+        link?.invalidate()
+        link = nil
+        isStopped = true
+        NotificationCenter.default.removeObserver(self)
+    }
+    private var isStopped = false
+
     @objc private func attach() {
         #if DEBUG
         // `--timer` keeps trial runs going while the display is asleep.
         if CommandLine.arguments.contains("--timer") {
             if last == nil { last = 0; Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, !self.isStopped else { return }
                     self.last! += 1 / 60
                     if self.last! >= 0.999 / Double(self.rate) { self.action(self.last!); self.last = 0 }
                 } } }

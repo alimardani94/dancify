@@ -11,20 +11,43 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
     var file: String
     /// Made by Dancify from the user's photos.
     var isFromPhoto: Bool?
+    /// Chosen by the user; otherwise everybody gets one of their own.
+    var favourite: String?
+    /// Other clothes, each a 3D file of its own next to the original.
+    var outfits: [Outfit]?
+    /// The outfit they have on, or nil for the original.
+    var wearing: String?
+
+    struct Outfit: Codable, Identifiable, Sendable, Equatable {
+        /// Also what its files are called.
+        var id = "outfit-\(UUID().uuidString)"
+        var name: String
+    }
 
     /// Comes with Dancify, rather than from the user.
     var isBuiltIn: Bool { id.hasPrefix("cast-") }
 
     var folder: URL { ModelLibrary.folder.appending(path: id, directoryHint: .isDirectory) }
-    var url: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "glb") ?? folder : folder.appending(path: file) }
-    var thumbnail: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "png") ?? folder : folder.appending(path: "thumbnail.png") }
+    var url: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "glb") ?? folder : model(of: wearing) }
+    var thumbnail: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "png") ?? folder : picture(of: wearing) }
+
+    /// The files of an outfit, or of the original.
+    func model(of outfit: Outfit.ID?) -> URL { folder.appending(path: outfit.map { "\($0).glb" } ?? file) }
+    func picture(of outfit: Outfit.ID?) -> URL { folder.appending(path: "\(outfit ?? "thumbnail").png") }
+    /// What OpenAI drew this look from, for the next change of clothes. Dancers from before 1.4 and from 3D files have none.
+    func drawing(_ view: DancerPrompt.View, of outfit: Outfit.ID?) -> URL { folder.appending(path: "\(outfit ?? "original")-\(view.rawValue).jpg") }
+
+    func save(_ drawings: [DancerPrompt.View: Data], of outfit: Outfit.ID?) {
+        // Only a shortcut for later, so doing without is fine.
+        for (view, data) in drawings { try? data.write(to: drawing(view, of: outfit)) }
+    }
 
     var spec: CharacterSpec {
         // A stable favourite move, so each model has some character of its own.
         // Later additions are left out, or everybody's favourite would change with each one.
         let moves = Move.allCases.prefix { $0 != .bachata }.filter { $0 != .robot }
         let pick = id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF } % moves.count
-        return CharacterSpec(id: id, name: name, tagline: isFromPhoto == true ? "From your photo" : "Your model", look: .model(self), signature: moves[pick])
+        return CharacterSpec(id: id, name: name, tagline: isFromPhoto == true ? "From your photo" : "Your model", look: .model(self), signature: favourite.flatMap(Move.init) ?? moves[pick])
     }
 }
 
@@ -35,7 +58,7 @@ enum ModelLibrary {
         var errorDescription: String? {
             switch self {
             case .fbx: "macOS can’t read FBX files. On Mixamo choose “Collada (.dae)” as the format, or open the FBX in Blender and export it as .glb."
-            case let .unsupported(ext): "Dancify can’t read “.\(ext)” files. Use .glb, Collada (.dae), USDZ, or a .zip or .rar with one of those inside."
+            case let .unsupported(ext): "Dancify can’t read “.\(ext)” files. Use a Dancify dancer, .glb, Collada (.dae), USDZ, or a .zip or .rar with one of those inside."
             case .nothingInside: "There’s no .glb, Collada (.dae) or USDZ model in there."
             case .badArchive: "That archive couldn’t be opened. If it has a password, unpack it first and choose the .glb inside."
             case .unreadable: "That model file couldn’t be read."
@@ -51,18 +74,23 @@ enum ModelLibrary {
         #endif
         return URL.applicationSupportDirectory.appending(path: "Dancify/Models", directoryHint: .isDirectory)
     }()
-    private static let readable = ["dae", "glb", "usdz", "usdc", "usda", "usd", "scn"]
+    static let readable = ["dae", "glb", "usdz", "usdc", "usda", "usd", "scn"]
 
     /// Includes FBX so that picking one explains what to do instead of being greyed out.
     static let pickable: [UTType] = [.zip, .folder, .usdz, .sceneKitScene]
-        + ["rar", "glb", "dae", "usdc", "usda", "usd", "fbx"].compactMap { UTType(filenameExtension: $0) }
+        + [DancerFile.ending, "rar", "glb", "dae", "usdc", "usda", "usd", "fbx"].compactMap { UTType(filenameExtension: $0) }
 
     private static var index: URL { folder.appending(path: "models.json") }
 
     static func load() -> [ImportedModel] {
         guard let data = try? Data(contentsOf: index) else { return [] }
-        let all = (try? JSONDecoder().decode([ImportedModel].self, from: data)) ?? []
-        return all.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+        let all = (try? JSONDecoder().decode([ImportedModel].self, from: data)) ?? [], fm = FileManager.default
+        return all.compactMap { model in
+            var model = model
+            model.outfits = model.outfits?.filter { [model] in fm.fileExists(atPath: model.model(of: $0.id).path) }
+            if model.outfits?.contains(where: { $0.id == model.wearing }) != true { model.wearing = nil }
+            return fm.fileExists(atPath: model.url.path) ? model : nil
+        }
     }
 
     static func save(_ models: [ImportedModel]) throws {
@@ -75,6 +103,8 @@ enum ModelLibrary {
         let fm = FileManager.default
         var isFolder: ObjCBool = false
         guard fm.fileExists(atPath: source.path, isDirectory: &isFolder) else { throw Failure.unreadable }
+
+        if source.pathExtension.lowercased() == DancerFile.ending { return try DancerFile(contentsOf: source).unpack(to: parent) }
 
         var model = source
         var unpacked: URL?

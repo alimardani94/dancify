@@ -1,0 +1,147 @@
+import SwiftUI
+
+/// What a dancer has to say, floating over their head. Without a dancer in sight it sits in the corner of the screen.
+@MainActor
+final class SpeechBubble {
+    private let panel: NSPanel
+    private let desk: NewsDesk
+    private let host: NSHostingView<BubbleView>
+    /// The dancer who is speaking.
+    private(set) var speaker: String?
+    var isShown: Bool { panel.isVisible }
+
+    init(_ desk: NewsDesk) {
+        self.desk = desk
+        host = NSHostingView(rootView: BubbleView(desk: desk, hasTail: true))
+        host.sizingOptions = [.intrinsicContentSize]
+        panel = BubblePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .utilityWindow
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = host
+    }
+
+    func show(from speaker: String?) {
+        self.speaker = speaker
+        host.rootView = BubbleView(desk: desk, hasTail: speaker != nil)
+        host.layoutSubtreeIfNeeded()
+        panel.setContentSize(host.fittingSize)
+        if speaker == nil, let area = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: area.maxX - panel.frame.width - 12, y: area.maxY - panel.frame.height - 12))
+        }
+        panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+
+    func hide() {
+        speaker = nil
+        if panel.isVisible { panel.orderOut(nil) }
+    }
+
+    /// Keeps the bubble over a head, and on the screen.
+    func follow(_ head: SIMD2<Double>, on area: NSRect) {
+        let size = panel.frame.size
+        let x = min(max(head.x - size.width / 2, area.minX + 8), area.maxX - size.width - 8), y = min(max(head.y, area.minY + 8), area.maxY - size.height - 8)
+        let origin = NSPoint(x: x.rounded(), y: y.rounded())
+        // Breathing and small steps shouldn't make it tremble.
+        if abs(origin.x - panel.frame.minX) > 3 || abs(origin.y - panel.frame.minY) > 3 { panel.setFrameOrigin(origin) }
+    }
+
+    #if DEBUG
+    var status: String { "\(speaker ?? "corner"), \(isShown ? "\(panel.frame)" : "hidden")" }
+    #endif
+}
+
+private final class BubblePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+struct BubbleView: View {
+    let desk: NewsDesk
+    var hasTail: Bool
+    private static let most = 3
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(desk.notices.prefix(Self.most)) { NoticeRow(notice: $0, desk: desk) }
+                if desk.notices.count > Self.most { Text("and \(desk.notices.count - Self.most) more").font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(12)
+            .frame(width: 290, alignment: .leading)
+            .background(.background, in: .rect(cornerRadius: 14))
+            if hasTail { Tail().fill(.background).frame(width: 22, height: 11) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct NoticeRow: View {
+    let notice: Notice
+    let desk: NewsDesk
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Button { desk.open(notice) } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: icon).font(.title3).foregroundStyle(tint).frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(notice.title).font(.headline)
+                        if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                        if let detail = notice.detail { Text(detail).font(.callout).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(notice.project == nil ? "Open \(notice.name)" : "Go to the session")
+            Button("Dismiss", systemImage: "xmark.circle.fill") { desk.dismiss(notice) }
+                .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(isHovered ? .secondary : .tertiary)
+        }
+        .onHover { isHovered = $0 }
+    }
+
+    private var subtitle: String? {
+        if case let .messages(count) = notice.reason { return count.map { "\($0.formatted()) waiting" } }
+        if case let .permission(tool?) = notice.reason, let project = notice.project { return "\(project), to use \(tool)" }
+        return notice.project
+    }
+
+    private var icon: String {
+        switch notice.reason {
+        case .permission: "hand.raised.fill"
+        case .question: "questionmark.bubble.fill"
+        case .plan: "list.bullet.clipboard.fill"
+        case .finished: "checkmark.circle.fill"
+        case .stopped: "exclamationmark.triangle.fill"
+        case .messages: "envelope.badge.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch notice.reason {
+        case .finished: .green
+        case .stopped: .red
+        case .messages: .blue
+        default: .orange
+        }
+    }
+}
+
+private struct Tail: SwiftUI.Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY))
+            p.addQuadCurve(to: CGPoint(x: r.midX, y: r.maxY), control: CGPoint(x: r.midX - 2, y: r.minY + 2))
+            p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.midX + 2, y: r.minY + 2))
+        }
+    }
+}

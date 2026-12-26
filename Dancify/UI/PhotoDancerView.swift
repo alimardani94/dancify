@@ -17,7 +17,7 @@ struct PhotoDancerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding([.horizontal, .top], 20)
 
-            if let step = studio.step { StudioProgress(studio: studio, step: step).padding(20) } else { form }
+            if studio.step != nil { StudioProgress(sketcher: studio.sketcher).padding(20) } else { form }
 
             if let problem = studio.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -110,8 +110,9 @@ struct PhotoDancerView: View {
 }
 
 /// Which step it has got to, with the drawings as they arrive.
-private struct StudioProgress: View {
-    let studio: PhotoStudio, step: PhotoStudio.Step
+struct StudioProgress: View {
+    let sketcher: Sketcher
+    private var step: Sketcher.Step { sketcher.step ?? .front }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -119,7 +120,7 @@ private struct StudioProgress: View {
                 ForEach(DancerPrompt.View.allCases, id: \.self) { view in
                     ZStack {
                         RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5))
-                        if let image = studio.drawings[view].flatMap(NSImage.init(data:)) {
+                        if let image = sketcher.drawings[view].flatMap(NSImage.init(data:)) {
                             Image(nsImage: image).resizable().scaledToFit().padding(4)
                                 .accessibilityLabel("Drawing from the \(view.rawValue)")
                         } else {
@@ -130,7 +131,7 @@ private struct StudioProgress: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(PhotoStudio.Step.allCases, id: \.self) { s in
+                ForEach(Sketcher.Step.allCases, id: \.self) { s in
                     HStack(spacing: 8) {
                         Group {
                             if s < step { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint) } else if s == step { ProgressView().controlSize(.small) } else { Image(systemName: "circle").foregroundStyle(.tertiary) }
@@ -176,7 +177,7 @@ struct KeySection: View {
             Text("OpenAI")
         } footer: {
             HStack(spacing: 4) {
-                Text(studio.hasKey ? "Used to make dancers from photos." : "Making dancers from photos needs your own key. It stays in your Keychain.").foregroundStyle(.secondary)
+                Text(studio.hasKey ? "Used to make dancers from photos, and new outfits." : "Making dancers from photos and new outfits needs your own key. It stays in your Keychain.").foregroundStyle(.secondary)
                 if !studio.hasKey { Link("Get a key", destination: OpenAIKey.page) }
                 Spacer(minLength: 0)
             }

@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 struct GalleryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.openWindow) private var openWindow
     @State private var picksModel = false
     @State private var isDropTarget = false
 
@@ -42,13 +41,15 @@ struct GalleryView: View {
         .fileImporter(isPresented: $picksModel, allowedContentTypes: ModelLibrary.pickable, allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { model.importModels(urls) }
         }
-        .alert("Couldn’t Add Dancer", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(model.importError ?? "")
-        }
+        .tellsAboutProblems(model, when: model.editing == nil && model.filming == nil)
         .sheet(isPresented: $model.showsGuide) { PlayGuide() }
         .sheet(isPresented: Bindable(model.studio).showsSheet) { PhotoDancerView(studio: model.studio) }
+        .sheet(isPresented: Binding(get: { model.editing != nil }, set: { if !$0 { model.editing = nil } })) {
+            if let id = model.editing { WardrobeView(tailor: model.tailor, id: id) }
+        }
+        .sheet(isPresented: Binding(get: { model.filming != nil }, set: { if !$0 { model.filming = nil } })) {
+            if let spec = model.cast.first(where: { $0.id == model.filming }) { ClipView(spec: spec, bpm: model.music.isPlaying ? model.music.bpm : nil) }
+        }
         .toolbar {
             ToolbarItemGroup {
                 if model.isImporting {
@@ -70,6 +71,8 @@ struct GalleryView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .help("Do something with all the dancers at once")
+                Toggle(isOn: $model.partyLights) { Label("Party Lights", systemImage: "party.popper") }
+                    .help("Coloured lights on the beat, and confetti when the music drops")
                 Toggle(isOn: $model.isHidden) { Label("Hide", systemImage: model.isHidden ? "eye.slash" : "eye") }
                     .help(model.isHidden ? "Show the dancers (⌃⌥D)" : "Hide the dancers (⌃⌥D)")
             }
@@ -78,12 +81,6 @@ struct GalleryView: View {
                     .help("How to play with the dancers")
                 Button("Settings", systemImage: "gearshape") { openSettings() }
                     .help("Settings (⌘,)")
-            }
-        }
-        .onAppear {
-            model.openGallery = { [openWindow] in
-                openWindow(id: "gallery")
-                NSApp.activate()
             }
         }
         #if DEBUG
@@ -141,7 +138,6 @@ private struct DancerCard: View {
     @State private var asksToDelete = false
 
     private var isFromPhoto: Bool { if case let .model(m) = spec.look { m.isFromPhoto == true } else { false } }
-    private var isYours: Bool { if case let .model(m) = spec.look { !m.isBuiltIn } else { false } }
 
     var body: some View {
         let isOn = model.isOnStage(spec.id)
@@ -178,23 +174,23 @@ private struct DancerCard: View {
             }
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.15), value: isHovered)
         .accessibilityLabel("\(spec.name), \(spec.tagline)")
         .accessibilityHint(isOn ? "Sends them home" : "Brings them to the desktop")
         .accessibilityAddTraits(isOn ? .isSelected : [])
-        .contextMenu {
-            Button(isOn ? "Send Home" : "Bring to the Desktop", systemImage: isOn ? "house" : "plus") { model.toggle(spec.id) }
-            if isOn { Button("Drop from the Top", systemImage: "arrow.down.to.line") { model.drop(spec.id) } }
-            if isYours {
-                Divider()
-                Button("Delete…", systemImage: "trash", role: .destructive) { asksToDelete = true }
-            }
+        .overlay(alignment: .topLeading) {
+            Menu { DancerMenu(spec: spec, asksToDelete: $asksToDelete) } label: { Image(systemName: "ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title3) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .padding(9)
+                .opacity(isHovered ? 1 : 0)
+                .accessibilityLabel("More for \(spec.name)")
         }
+        .onHover { isHovered = $0 }
+        .contextMenu { DancerMenu(spec: spec, asksToDelete: $asksToDelete) }
         .confirmationDialog("Delete “\(spec.name)”?", isPresented: $asksToDelete) {
             Button("Move to Trash", role: .destructive) { model.deleteModel(spec.id) }
         } message: {
-            Text(isFromPhoto ? "It goes to the Trash. Making it again would use your OpenAI account again." : "Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
+            Text(isFromPhoto ? "The whole wardrobe goes to the Trash. Making it again would use your OpenAI account again." : "Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
         }
         .help(isOn ? "Send \(spec.name) home" : "Bring \(spec.name) to the desktop")
     }
@@ -245,7 +241,7 @@ private struct DropHint: View {
         VStack(spacing: 8) {
             Image(systemName: "plus.circle.fill").font(.system(size: 44)).foregroundStyle(.tint)
             Text("Drop to Add").font(.title2.weight(.semibold))
-            Text("A photo, or a .glb, .dae, .usdz, .zip or .rar").foregroundStyle(.secondary)
+            Text("A photo, a Dancify dancer, or a .glb, .dae, .usdz, .zip or .rar").foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)

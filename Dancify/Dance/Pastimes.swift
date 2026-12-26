@@ -85,7 +85,7 @@ enum Pastime: Equatable, Sendable {
         case .yawn: Self.yawn(t)
         case .stretch: Self.stretch(t)
         case .sit: Self.sit(t, length)
-        case let .fight(_, wins): Self.fight(t, wins)
+        case let .fight(side, wins): Self.fight(t, wins, side)
         case .highFive: Self.highFive(t)
         case .wave: Self.wave(t)
         case .bow: Self.bow(t)
@@ -218,6 +218,8 @@ enum Pastime: Equatable, Sendable {
         var lands = true
         /// How hard it shakes whoever takes it.
         var force: Float { kind == .uppercut || kind == .haymaker ? 5 : kind == .kick ? 3.5 : 2.2 }
+        /// How far they step in for it, in metres.
+        var lunge: Float { switch kind { case .kick: 0; case .straight: 0.14; case .cross: 0.18; case .hook: 0.22; case .gut: 0.20; case .haymaker: 0.22; case .uppercut: 0.24 } }
     }
     /// Trading blows, a comeback, then the one that ends it. No blood; it all shows in the bodies.
     static let blows: [Blow] = [
@@ -231,19 +233,21 @@ enum Pastime: Equatable, Sendable {
     /// When each of them is knocked off their feet, and when they start to get up again.
     static func knockdown(wins: Bool) -> (at: Float, up: Float) { wins ? (5.75, 7.0) : (10.22, 13.2) }
     static let flight: Float = 0.46
-    /// How far a knockdown throws them along the floor, in metres of the reference body. The one who gets up to win steps back in.
+    /// How far each turns towards the other: nearly all the way, with a little of the face left for the viewer.
+    static let squareUp: Float = 82
+    /// How far a knockdown throws them along the floor, in metres of the reference body: fast at first, so their legs
+    /// come up in front of the other one and not through them. The one who gets up to win steps back in.
     static func thrown(_ t: Float, wins: Bool) -> Float {
-        let down = knockdown(wins: wins)
-        return 0.55 * (smooth((t - down.at) / (flight + 0.25)) - (wins ? smooth((t - down.up - 1.35) / 0.95) : 0))
+        let down = knockdown(wins: wins), x = min(max((t - down.at) / (flight + 0.30), 0), 1)
+        return 0.86 * (1 - (1 - x) * (1 - x) - (wins ? smooth((t - down.up - 1.10) / 0.95) : 0))
     }
 
     private static func whip(_ t: Float, _ at: Float, _ out: Float = 0.13, _ back: Float = 0.30) -> Float { smooth((t - at + out) / out) - smooth((t - at - 0.05) / back) }
     private static func jerk(_ t: Float, _ at: Float, _ settle: Float) -> Float { smooth((t - at) / 0.09) * (1 - smooth((t - at - 0.10) / settle)) }
 
-    private static func fight(_ t: Float, _ wins: Bool) -> Frame {
-        var f = Frame()
-        let bounce = sin(t * 13 + (wins ? 0 : 1.7)), down = knockdown(wins: wins)
-        // Fists up, light on the feet, breathing harder as it goes on.
+    /// Fists up, light on the feet, breathing harder as it goes on. Also what the blows so far have done to them, but not their own.
+    private static func guarding(_ t: Float, _ wins: Bool) -> Pose {
+        let bounce = sin(t * 13 + (wins ? 0 : 1.7))
         var p = Pose()
         p.hipsPosition = V3(0, 0.775 + 0.014 * bounce, 0)
         p.spine = .turn(pitch: 10 + 2 * sin(t * 6))
@@ -257,19 +261,14 @@ enum Pastime: Equatable, Sendable {
         /// How far they have been driven back, or have thrown themselves forward.
         func ground(_ t: Float) -> Float {
             blows.reduce(0) { z, b in
-                if b.byWinner == wins { return z + (b.kind == .kick ? 0.05 : 0.15) * (smooth((t - b.at + 0.22) / 0.2) - smooth((t - b.at - 0.15) / 0.4)) }
+                if b.byWinner == wins {
+                    // A kick needs room, so they hop back for it first.
+                    if b.kind == .kick { return z - 0.05 * (smooth((t - b.at + 0.80) / 0.28) - smooth((t - b.at - 0.42) / 0.45)) }
+                    return z + b.lunge * (smooth((t - b.at + 0.24) / 0.22) - smooth((t - b.at - 0.14) / 0.36))
+                }
                 guard b.lands else { return z }
-                let far: Float = switch b.kind { case .kick: 0.44; case .cross: 0.20; case .gut: 0.10; default: 0.07 }
+                let far: Float = switch b.kind { case .kick: 0.44; case .cross: 0.22; case .gut: 0.20; default: 0.09 }
                 return z - far * (smooth((t - b.at) / 0.24) - smooth((t - b.at - 0.42) / 0.62))
-            }
-        }
-        for b in blows {
-            if b.byWinner == wins { p = strike(p, b, t) } else if b.lands { p = take(p, b, t) } else {
-                // Ducks right under it.
-                let duck = whip(t, b.at - 0.02, 0.22, 0.32)
-                p.hipsPosition.y -= 0.26 * duck
-                p.spine = p.spine * .turn(pitch: 26 * duck)
-                p.head = p.head * .turn(pitch: -18 * duck)
             }
         }
         // The feet follow in quick steps, one after the other.
@@ -278,6 +277,55 @@ enum Pastime: Equatable, Sendable {
             let z = ground(t - late)
             p[keyPath: foot].position.z += z
             p[keyPath: foot].position.y += min(0.10, abs(ground(t - late + 0.05) - ground(t - late - 0.05)) * 1.1)
+        }
+        for b in blows where b.byWinner != wins && b.lands { p = take(p, b, t) }
+        return p
+    }
+
+    private static let referenceBody = Skeleton(p: Proportions())
+
+    /// Where each blow meets the other one's body, seen from whoever strikes: `[side of the striker][blow]`.
+    static let contacts: [[V3]] = (0...1).map { side in
+        blows.map { b in
+            let s = referenceBody.solve(guarding(b.at, !b.byWinner)), head = s.rotation[Joint.head.rawValue]
+            func face(_ x: Float, _ y: Float, _ z: Float) -> V3 { s[.head] + head.act(V3(x, y, z)) }
+            func belly(_ up: Float) -> V3 { mix(s[.hips], s[.chest], t: up) + V3(0, 0, 0.125) }
+            // The left hand comes in from the other one's right, and the other way round.
+            let spot = switch b.kind {
+            case .straight: face(0, 0.10, 0.12)
+            case .hook: face(-0.085, 0.09, 0.085)
+            case .cross: face(-0.055, 0.07, 0.105)
+            case .haymaker: b.lands ? face(0.085, 0.09, 0.085) : face(0, 0.16, 0.02)
+            case .uppercut: face(0.02, 0.01, 0.10)
+            case .gut: belly(0.60)
+            case .kick: belly(0.52)
+            }
+            let turn = side == 0 ? squareUp : -squareUp, apart = 2 * Float(Meeting.fight.gap) + thrown(b.at, wins: true) + thrown(b.at, wins: false)
+            let there = Quat.turn(yaw: -turn).act(spot) + V3(side == 0 ? apart : -apart, 0, 0)
+            return Quat.turn(yaw: -turn).act(there)
+        }
+    }
+
+    /// Reaches out so that the knuckles end on `goal`, from wherever the shoulder is now.
+    private static func aim(_ p: Pose, _ left: Bool, at goal: V3, elbow: V3) -> ArmTarget {
+        let s = referenceBody.solve(p), shoulder = s[left ? .armL : .armR], way = goal - shoulder
+        let hand = s.rotation[Joint.chest.rawValue].inverse.act(way - normalize(way) * 0.11) / (referenceBody.upperArm + referenceBody.foreArm)
+        return ArmTarget(left ? hand.x : -hand.x, hand.y, hand.z, elbow: elbow)
+    }
+
+    private static func fight(_ t: Float, _ wins: Bool, _ side: Int) -> Frame {
+        var f = Frame()
+        let down = knockdown(wins: wins)
+        var p = guarding(t, wins)
+        for (b, spot) in zip(blows, contacts[side]) {
+            if b.byWinner == wins { p = strike(p, b, t, spot) } else if !b.lands {
+                // Ducks right under it.
+                let duck = whip(t, b.at - 0.02, 0.22, 0.32)
+                p.hipsPosition.y -= 0.26 * duck
+                p.hipsPosition.z -= 0.08 * duck
+                p.spine = p.spine * .turn(pitch: 26 * duck)
+                p.head = p.head * .turn(pitch: -18 * duck)
+            }
         }
 
         // Walks it off in opposite moods.
@@ -310,44 +358,57 @@ enum Pastime: Equatable, Sendable {
     }
     private static let fightLength: Float = 16.2
 
-    private static func strike(_ from: Pose, _ b: Blow, _ t: Float) -> Pose {
+    private static func strike(_ from: Pose, _ b: Blow, _ t: Float, _ spot: V3) -> Pose {
         guard t > b.at - 0.8, t < b.at + 0.9 else { return from }
         var p = from
         // Draw back, then let go.
         let swing: Float = b.kind == .haymaker ? 0.26 : b.kind == .uppercut ? 0.20 : 0.13
         let wind = smooth((t - b.at + swing + (b.kind == .haymaker ? 0.42 : 0.24)) / 0.24) * (1 - smooth((t - b.at + swing * 0.55) / (swing * 1.4))), hit = whip(t, b.at, swing)
+        // The body turns into it first; then the fist goes from where that leaves the shoulder.
+        func punch(_ left: Bool, from back: ArmTarget? = nil, elbow: V3) {
+            // One that hits nothing carries on across, and takes the body with it.
+            let past = b.lands ? 0 : smooth((t - b.at - 0.02) / 0.20), spot = spot + V3(0.42, 0.02, -0.12) * past
+            let arm = left ? \Pose.armL : \Pose.armR
+            if let back { p[keyPath: arm] = p[keyPath: arm].mixed(back, wind) }
+            if hit > 0 { p[keyPath: arm] = p[keyPath: arm].mixed(aim(p, left, at: spot, elbow: elbow), hit) }
+        }
         switch b.kind {
         case .straight:
-            p.armR = p.armR.mixed(ArmTarget(-0.10, 0.20, 0.98, elbow: V3(0.6, -0.8, 0)), hit)
             p.chest = p.chest * .turn(yaw: -10 * wind + 24 * hit)
+            punch(false, elbow: V3(0.6, -0.8, 0))
         case .hook:
-            p.armL = p.armL.mixed(ArmTarget(0.50, 0.10, 0.15, elbow: V3(1, 0, -0.4)), wind).mixed(ArmTarget(-0.28, 0.22, 0.90, elbow: V3(1, 0.2, 0)), hit)
             p.chest = p.chest * .turn(yaw: 16 * wind - 52 * hit)
+            punch(true, from: ArmTarget(0.50, 0.10, 0.15, elbow: V3(1, 0, -0.4)), elbow: V3(1, 0.2, 0))
         case .gut:
-            p.armR = p.armR.mixed(ArmTarget(0.15, -0.45, -0.05, elbow: V3(0.6, -0.4, -1)), wind).mixed(ArmTarget(-0.08, -0.34, 0.92, elbow: V3(0.8, -0.6, 0)), hit)
             p.chest = p.chest * .turn(pitch: 8 * hit, yaw: -14 * wind + 26 * hit)
             p.hipsPosition.y -= 0.09 * hit
+            punch(false, from: ArmTarget(0.15, -0.45, -0.05, elbow: V3(0.6, -0.4, -1)), elbow: V3(0.8, -0.6, 0))
         case .cross:
-            p.armL = p.armL.mixed(ArmTarget(0.25, 0.05, -0.05, elbow: V3(1, -0.2, -0.8)), wind).mixed(ArmTarget(-0.22, 0.24, 0.96, elbow: V3(0.9, -0.2, 0)), hit)
             p.chest = p.chest * .turn(yaw: 14 * wind - 56 * hit)
+            punch(true, from: ArmTarget(0.25, 0.05, -0.05, elbow: V3(1, -0.2, -0.8)), elbow: V3(0.9, -0.2, 0))
         case .kick:
-            let lifted = smooth((t - b.at + 0.36) / 0.22) - smooth((t - b.at - 0.16) / 0.34)
+            // Knee up, foot close to the body; the leg shoots out, stops on the belly, and folds up again before it comes down.
+            let lifted = smooth((t - b.at + 0.42) / 0.24) - smooth((t - b.at - 0.30) / 0.34), push = whip(t, b.at, 0.15, 0.22)
             var k = p
-            k.footR = FootTarget(position: V3(-0.07, 0.62, 0.30), rotation: .turn(pitch: -10))
-            k.footR = k.footR.mixed(FootTarget(position: V3(-0.03, 0.98, 0.82), rotation: .turn(pitch: -62)), hit)
-            k.spine = .turn(pitch: -4 - 20 * hit)
+            k.footR = FootTarget(position: V3(-0.07, 0.60, p.hipsPosition.z + 0.26), rotation: .turn(pitch: -14))
+            // The sole lands flat, a foot's height in front of the ankle.
+            k.footR = k.footR.mixed(FootTarget(position: spot - V3(0, 0, Skeleton.ankleHeight + 0.01), rotation: .turn(pitch: -80)), push)
+            k.spine = .turn(pitch: 4 - 24 * push)
+            k.head = .turn(pitch: 12 * push, yaw: -8)
+            k.chest = .turn(yaw: 10 + 12 * push)
             k.hipsPosition.y = 0.80
-            k.armL = ArmTarget(0.40, -0.20, 0.35, elbow: V3(1, -0.4, 0))
-            k.armR = ArmTarget(0.45, -0.50, -0.20, elbow: V3(1, -0.2, -0.6))
+            k.hipsPosition.z += 0.05 * push
+            k.armL = ArmTarget(0.10, -0.06, 0.46, elbow: V3(0.7, -1, 0))
+            k.armR = ArmTarget(0.42, -0.62, -0.18, elbow: V3(1, -0.2, -0.6))
             p = p.mixed(k, lifted)
         case .haymaker:
-            p.armR = p.armR.mixed(ArmTarget(0.60, 0.35, -0.55, elbow: V3(1, 0.1, -0.5)), wind).mixed(ArmTarget(-0.34, 0.20, 0.92, elbow: V3(1, 0.2, 0)), hit)
             p.chest = p.chest * .turn(yaw: -44 * wind + 46 * hit)
-            p.spine = p.spine * .turn(pitch: -6 * wind + 14 * hit)
+            p.spine = p.spine * .turn(pitch: -6 * wind + 10 * hit)
+            punch(false, from: ArmTarget(0.60, 0.35, -0.55, elbow: V3(1, 0.1, -0.5)), elbow: V3(1, 0.2, 0))
         case .uppercut:
-            p.armR = p.armR.mixed(ArmTarget(0.12, -0.72, 0.15, elbow: V3(0.6, -0.2, -1)), wind).mixed(ArmTarget(-0.14, 0.74, 0.62, elbow: V3(0.7, -0.6, 0)), hit)
             p.hipsPosition.y += -0.16 * wind + 0.05 * hit
             p.chest = p.chest * .turn(pitch: 10 * wind - 14 * hit, yaw: -12 * wind + 26 * hit)
+            punch(false, from: ArmTarget(0.12, -0.72, 0.15, elbow: V3(0.6, -0.2, -1)), elbow: V3(0.7, -0.6, 0))
         }
         return p
     }
@@ -370,16 +431,19 @@ enum Pastime: Equatable, Sendable {
             arms(ArmTarget(0.52, -0.35, 0.28, elbow: V3(1, -0.5, -0.2)), 0.8 * reel)
         case .gut:
             // Doubles over.
-            p.spine = p.spine * .turn(pitch: 30 * reel)
-            p.chest = p.chest * .turn(pitch: 20 * reel)
+            p.spine = p.spine * .turn(pitch: 24 * reel)
+            p.chest = p.chest * .turn(pitch: 16 * reel)
             p.head = p.head * .turn(pitch: 12 * snap)
             p.hipsPosition.z -= 0.08 * reel
             p.hipsPosition.y -= 0.07 * reel
             arms(ArmTarget(-0.16, -0.40, 0.36, elbow: V3(1, -0.4, -0.2)), reel)
         case .kick:
-            p.spine = p.spine * .turn(pitch: 30 * snap - 18 * reel)
-            p.head = p.head * .turn(pitch: 26 * snap - 10 * reel)
-            arms(ArmTarget(0.50, 0.05 + 0.2 * sin(t * 16), 0.60, elbow: V3(1, -0.4, 0)), reel)
+            // Folds round the foot, is pushed off, and stumbles back holding the belly.
+            p.spine = p.spine * .turn(pitch: 4 * snap + 16 * reel)
+            p.head = p.head * .turn(pitch: 14 * snap)
+            p.hipsPosition.z -= 0.13 * reel
+            p.hipsPosition.y -= 0.05 * reel
+            arms(ArmTarget(-0.05 + 0.40 * snap, -0.36 + 0.20 * snap, 0.40 + 0.20 * snap, elbow: V3(1, -0.4, -0.1)), reel)
         case .haymaker, .uppercut: break       // straight to the floor
         }
         return p

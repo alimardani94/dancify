@@ -133,12 +133,44 @@ private struct Desktop {
                 #expect(out.isEmpty, "\(out.map { ($0, s[$0]) }) at \(Float(i) / 30)")
             }
         }
-        // Fists and feet that land reach the other's body, 72 cm away.
-        for blow in Pastime.blows where blow.lands {
-            let s = skeleton.solve(Pastime.fight(side: 0, wins: blow.byWinner).frame(blow.at + 0.02).pose), other = skeleton.solve(Pastime.fight(side: 1, wins: !blow.byWinner).frame(blow.at).pose)
-            let limbs: [Joint] = blow.kind == .kick ? [.footR] : [.handL, .handR]
-            let reach = limbs.map { s[$0].z }.max()!, target = 0.72 - max(other[.head].z, other[.chest].z)
-            #expect(reach > target - 0.24, "\(blow.kind) stops \(target - reach) m short")
+    }
+
+    /// Fists and feet stop where the other's body begins, and in between nobody passes through anybody.
+    @Test func blowsLandOnTheBodyAndNotInOrBesideIt() {
+        struct Part { var a: V3, b: V3, r: Float, name: String }
+        func gap(_ p: Part, _ q: Part) -> Float {
+            (0...12).map { i -> Float in
+                let x = mix(p.a, p.b, t: Float(i) / 12), d = q.b - q.a, u = min(max(dot(x - q.a, d) / max(length_squared(d), 1e-6), 0), 1)
+                return distance(x, q.a + d * u)
+            }.min()! - p.r - q.r
+        }
+        let skeleton = Skeleton(p: Proportions())
+        /// Everything in one space, with the middle between them at 0.
+        func parts(_ side: Int, _ wins: Bool, _ t: Float) -> (body: [Part], limbs: [Part]) {
+            let fight = Pastime.fight(side: side, wins: wins)
+            var pose = fight.frame(t).pose
+            pose.spin += fight.facing(t)!
+            let s = skeleton.solve(pose), off = V3((side == 0 ? -1 : 1) * (Float(Pastime.Meeting.fight.gap) - fight.approach(t)), 0, 0), head = s.rotation[Joint.head.rawValue]
+            func at(_ j: Joint, _ v: V3 = .zero) -> V3 { s[j] + s.rotation[j.rawValue].act(v) + off }
+            let body = [Part(a: at(.hips), b: at(.chest), r: 0.12, name: "belly"), Part(a: at(.chest), b: at(.neck), r: 0.11, name: "chest"),
+                        Part(a: s[.head] + head.act(V3(0, 0.08, 0.01)) + off, b: s[.head] + head.act(V3(0, 0.15, 0.01)) + off, r: 0.115, name: "head")]
+            let arms = [(Joint.foreL, Joint.handL), (.foreR, .handR)].map { Part(a: at($0.0), b: at($0.1) + normalize(s[$0.1] - s[$0.0]) * 0.07, r: 0.04, name: "\($0.1)") }
+            let legs = [(Joint.shinL, Joint.footL), (.shinR, .footR)].flatMap { [Part(a: at($0.0), b: at($0.1), r: 0.045, name: "\($0.0)"), Part(a: at($0.1, V3(0, -0.04, -0.03)), b: at($0.1, V3(0, -0.04, 0.13)), r: 0.035, name: "\($0.1)")] }
+            return (body, arms + legs)
+        }
+        for leftWins in [true, false] {
+            for i in 0...Int(Pastime.fight(side: 0, wins: true).length * 30) {
+                let t = Float(i) / 30, l = parts(0, leftWins, t), r = parts(1, !leftWins, t)
+                for (mine, theirs) in [(l, r), (r, l)] { for p in mine.limbs { for q in theirs.body {
+                    let g = gap(p, q)
+                    #expect(g > -0.05, "\(p.name) is \(-g) m inside the \(q.name) at \(t)")
+                } } }
+            }
+            for blow in Pastime.blows where blow.lands {
+                let l = parts(0, leftWins, blow.at), r = parts(1, !leftWins, blow.at), (mine, theirs) = blow.byWinner == leftWins ? (l, r) : (r, l)
+                let g = mine.limbs.filter { $0.name.contains(blow.kind == .kick ? "footR" : "hand") }.flatMap { p in theirs.body.map { gap(p, $0) } }.min()!
+                #expect(abs(g) < 0.04, "\(blow.kind) ends \(g) m from the body")
+            }
         }
     }
 

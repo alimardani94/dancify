@@ -10,8 +10,10 @@ struct PlayGuide: View {
         ("cursorarrow.click.2", "Click or double-click", "Click to poke them, double-click for a high five."),
         ("hand.wave", "Wave or stroke", "Move the pointer from side to side near them, or stroke their head."),
         ("arrow.triangle.2.circlepath", "Scroll", "Scroll on a dancer to turn them round."),
-        ("figure.2", "Bring two together", "Bump one into another and up go the hands. Put them down gently and they spin around together."),
+        ("figure.2", "Bring two together", "Bump one into another and up go the hands. Put them down gently and they spin around. Or drop one on another’s shoulders or back."),
         ("contextualmenu.and.cursorarrow", "Right-click", "Ask for a move, a nap, a fight or a spin with a neighbour."),
+        ("tshirt", "Dress up and share", "In the gallery, the … on a dancer films a clip. Dancers you added also get new clothes, and can be sent to friends."),
+        ("bubble.left.fill", "Let them tell you", "In Settings, choose what they speak up about: Claude Code, Codex, or messages in other apps."),
         ("eye.slash", "Press ⌃⌥D", "Hides or shows everyone, from any app."),
         ("menubar.arrow.up.rectangle", "Find Dancify in the menu bar", "It has no Dock icon. Close this window and the dancers stay."),
     ]

@@ -6,8 +6,8 @@ import simd
 /// around it passes straight through to whatever is underneath.
 @MainActor
 final class DesktopDancer: NSObject {
-    private let spec: CharacterSpec
-    private let stage: StageScene
+    private var spec: CharacterSpec
+    private var stage: StageScene
     private let panel: DancerPanel
     private let view: DancerView
     private unowned let model: AppModel
@@ -20,6 +20,7 @@ final class DesktopDancer: NSObject {
     private var gestures = PointerGestures()
     private var clickedAt = -1.0
     private var isDancing = false
+    private var cue = 0
     private var pressed: (joint: Joint, at: SIMD2<Double>, since: Double)?
     /// Cursor position while turning with Option-drag.
     private var turningFrom: Double?
@@ -36,6 +37,14 @@ final class DesktopDancer: NSObject {
         var corner: Double, small: Double, isReturning = false
     }
 
+    var id: String { spec.id }
+    /// How many pictures a second are enough.
+    static let calmRate = 20
+    var isCalm: Bool { sim.isCalm && !isHeld && pressed == nil && turningFrom == nil && outing == nil && !stage.isRaining }
+    var isSeen: Bool { panel.occlusionState.contains(.visible) || Self.drawsUnseen }
+    /// Seconds since the last picture, and whether there is a new one to draw.
+    private var undrawn = 0.0
+    private var isDue = false
     var centreX: Double { sim.position.x }
     /// Where the dancer belongs, even when out of the way for now.
     var homeX: Double { outing?.home.x ?? sim.position.x }
@@ -53,18 +62,12 @@ final class DesktopDancer: NSObject {
             seed: UInt64.random(in: 1...10_000), facing: facing)
         let rect = NSRect(x: 0, y: 0, width: camera.side, height: camera.side)
         panel = DancerPanel(rect)
-        view = DancerView(frame: rect, options: [SCNView.Option.preferredRenderingAPI.rawValue: SCNRenderingAPI.metal.rawValue])
+        view = DancerView(frame: rect)
         super.init()
 
-        view.scene = stage.scene
-        view.pointOfView = stage.cameraNode
-        view.backgroundColor = .clear
-        view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = 60
-        // Posing the rig marks the scene dirty, which draws exactly one frame per tick. Letting
-        // SceneKit also run its own loop doubles the work and makes the two fight over the scene.
-        view.rendersContinuously = false
-        view.isPlaying = false
+        view.show(stage)
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.image)
         view.setAccessibilityLabel("\(spec.name), dancing")
         view.dancer = self
         panel.contentView = view
@@ -73,6 +76,42 @@ final class DesktopDancer: NSObject {
 
     /// Window side for a dancer of the given height (an average body is 1.63 m tall).
     private static func side(_ size: Double) -> Double { (size / 1.63 * Double(StageCamera.span)).rounded() }
+
+    // MARK: Changing
+
+    /// A new name or favourite move.
+    func become(_ spec: CharacterSpec) {
+        self.spec = spec
+        sim.become(stage.rig.skeleton, signature: spec.signature)
+        view.setAccessibilityLabel("\(spec.name), dancing")
+    }
+
+    /// Other clothes, shown off right away.
+    func change(into spec: CharacterSpec, stage: StageScene) {
+        self.stage = stage
+        view.show(stage)
+        become(spec)
+        stage.celebrate()
+        if sim.isFree { show(.vogue) }
+    }
+
+    /// Can drop what they are doing, rather than leave a partner standing.
+    var canAnnounce: Bool { !isHeld && sim.isGrounded && !sim.isWithPartner && !sim.isGuarding && sim.injury == nil && sim.ride == nil }
+
+    /// Draws attention to what they have to say.
+    func announce(_ notice: Notice) {
+        if notice.reason == .finished { stage.celebrate() }
+        guard canAnnounce else { return }
+        sim.ask(notice.isAsking ? .knock : .wave, isDancing: false)
+    }
+
+    /// Takes a speech bubble along, just over the head.
+    func carry(_ bubble: SpeechBubble) {
+        let head = sim.screenPoint(stage.rig.solved[.head]), up = 0.47 * sim.camera.pointsPerMetre
+        bubble.follow(head + SIMD2(0, up), on: screen(under: sim.position).visibleFrame)
+    }
+
+    func show(_ move: Move) { sim.ask(.perform(move), isDancing: isDancing) }
 
     // MARK: Lifecycle
 
@@ -96,7 +135,7 @@ final class DesktopDancer: NSObject {
 
     func close() {
         if isHeld { NSCursor.pop() }
-        view.scene = nil
+        view.show(nil)
         panel.orderOut(nil)
         panel.close()
     }
@@ -159,6 +198,9 @@ final class DesktopDancer: NSObject {
     // MARK: Without music
 
     #if DEBUG
+    /// For trial runs: lets go of them somewhere in the air.
+    func dangle(x: Double, high: Double) { sim.position = SIMD2(x, floor + high * metre) }
+    var picture: (image: NSImage, frame: NSRect, order: Int) { (view.picture, panel.frame, depth) }
     /// How many windows are in front of this one.
     private var depth: Int {
         let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
@@ -173,20 +215,35 @@ final class DesktopDancer: NSObject {
 
     var idle: IdleDirector.Dancer {
         IdleDirector.Dancer(id: spec.id, position: sim.position, pointsPerMetre: sim.camera.pointsPerMetre,
-                            isFree: sim.isFree && turningFrom == nil, isStanding: sim.isStanding, isWithPartner: sim.isWithPartner, isBusy: sim.errand != nil,
+                            isFree: sim.isFree && !sim.isCarrying && turningFrom == nil, isStanding: sim.isStanding && !sim.isCarrying, isWithPartner: sim.isWithPartner, isBusy: sim.errand != nil && !sim.isCarrying && sim.ride == nil,
                             isPerched: sim.isPerched, isCramped: sim.perch?.canStand == false, perches: perches)
     }
 
     /// For noticing when dancers run into each other.
     var body: Bumps.Body {
         let footing: Bumps.Footing = switch sim.state {
-        case .grounded: .feet
+        case .grounded: sim.isLying ? .floor : .feet
         case .held: .held
         case .falling, .landing: .air
         case .crashed, .gettingUp: .floor
         }
         return Bumps.Body(id: spec.id, position: sim.position, metre: metre, footing: footing, isWalking: sim.walkingTo != nil, isGuarding: sim.isGuarding, isWithPartner: sim.isWithPartner,
-                          isHurt: sim.injury != nil, isOutOfReach: outing != nil || sim.isPerched || sim.isClimbing)
+                          isHurt: sim.injury != nil, isOutOfReach: outing != nil || sim.isPerched || sim.isClimbing || sim.ride != nil || sim.isAiming || sim.isCarrying)
+    }
+
+    // MARK: On top of each other
+
+    /// Where another dancer can land on this one.
+    var mount: Mount? { sim.mount(spec.id) }
+    /// Whom they are on.
+    var rides: String? { sim.ride?.mount.id }
+    /// Has to know what is below.
+    var needsMounts: Bool { sim.ride != nil || !sim.isGrounded }
+    func carry(_ force: Float) { sim.carry(force) }
+    /// Sitting on somebody they are in front, and on the shoulders behind the head.
+    func stack(on other: DesktopDancer) {
+        guard let kind = sim.ride?.mount.kind, panel.isVisible, other.panel.isVisible else { return }
+        panel.order(kind == .back ? .above : .below, relativeTo: other.panel.windowNumber)
     }
     func bump(from side: Float, shove: Double, returns: Bool) { sim.bump(from: side, shove: shove, returns: returns) }
     func rebound(from side: Float) { sim.rebound(from: side) }
@@ -204,8 +261,9 @@ final class DesktopDancer: NSObject {
 
     // MARK: Per frame
 
-    func tick(_ dt: Double, music: MusicListener, dances: [RecordedDance], isDancing: Bool, inSync: Bool, gravity: Bool, rate: Int) {
+    func tick(_ dt: Double, music: MusicListener, dances: [RecordedDance], isDancing: Bool, inSync: Bool, gravity: Bool, hasLights: Bool, mounts: [Mount], isCarrying: Bool) {
         self.isDancing = isDancing
+        sim.isCarrying = isCarrying
         let screens = NSScreen.screens
         let here = screen(under: sim.position)
         let world = BodySim.Surroundings(
@@ -213,7 +271,7 @@ final class DesktopDancer: NSObject {
             floorY: here.visibleFrame.minY,
             minX: Double(screens.map(\.frame.minX).min() ?? here.frame.minX),
             maxX: Double(screens.map(\.frame.maxX).max() ?? here.frame.maxX),
-            gravity: gravity, perches: perches)
+            gravity: gravity, perches: perches, mounts: mounts)
         if let p = pressed {
             if NSEvent.pressedMouseButtons & 1 == 0 {
                 pressed = nil
@@ -250,17 +308,24 @@ final class DesktopDancer: NSObject {
         }
         carryOn(dt, floor: world.floorY)
         sim.step(Float(dt), world)
+        if let landed = sim.landedOn { model.land(self, on: landed.id, force: landed.force) }
 
-        if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
         // Nobody sees a dancer who is completely behind other windows, so don't draw them.
-        if panel.occlusionState.contains(.visible) || Self.drawsUnseen {
-            SCNTransaction.begin()
-            SCNTransaction.disableActions = true
+        undrawn += dt
+        if isSeen || drawnAt == nil, !isCalm || drawnAt == nil || undrawn > 0.99 / Double(Self.calmRate) {
+            isDue = true
             let moved = (sim.position - (drawnAt ?? sim.position)) / sim.camera.pointsPerMetre
             drawnAt = sim.position
-            stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: Float(dt),
+            // Their shadow would hang in the air.
+            stage.hidesFloor = sim.ride != nil
+            stage.party = hasLights && isDancing ? PartyBeat(beat: music.beat, kick: music.feel.kick) : nil
+            if music.cue.index != cue {
+                cue = music.cue.index
+                if hasLights, isDancing, music.cue.isDrop { stage.celebrate() }
+            }
+            stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: Float(min(undrawn, 0.1)),
                          chair: sim.chair, prop: sim.prop, facing: sim.facing, travel: V3(Float(moved.x), Float(moved.y), 0), injury: sim.injury)
-            SCNTransaction.commit()
+            undrawn = 0
         }
         // Spinning around together, each passes in front of the other in turn.
         if sim.isInFront == true, !wasInFront { panel.orderFrontRegardless() }
@@ -270,6 +335,9 @@ final class DesktopDancer: NSObject {
         // Keep hold for a moment after turning: the body may have swung out from under the cursor.
         if !isHeld, pressed == nil { panel.ignoresMouseEvents = joint(at: Self.mouse) == nil && CACurrentMediaTime() - turnedAt > 0.5 }
     }
+
+    /// Draws what `tick` has prepared.
+    func paint() { if isDue { isDue = false; view.draw() } }
 
     private func place() {
         let origin = sim.position - sim.camera.floorPoint
@@ -333,6 +401,7 @@ final class DesktopDancer: NSObject {
     fileprivate func mouseDown() {
         guard !isHeld, pressed == nil, turningFrom == nil, let joint = joint(at: Self.mouse) else { return }
         panel.orderFrontRegardless()
+        model.restack()
         pressed = (joint, Self.mouse, CACurrentMediaTime())
     }
 
@@ -384,7 +453,7 @@ final class DesktopDancer: NSObject {
             menu.items.last?.representedObject = kind
             menu.items.last?.isEnabled = model.canMeet
         }
-        if sim.isPerched { item("Hop Down", #selector(hopDownAction)) } else if model.climbsIcons {
+        if sim.isPerched || sim.ride != nil { item("Hop Down", #selector(hopDownAction)) } else if model.climbsIcons {
             item("Climb Onto a File", #selector(climbAction))
             menu.items.last?.isEnabled = !perches.isEmpty && sim.isStanding
         }
@@ -403,10 +472,34 @@ final class DesktopDancer: NSObject {
         turn.submenu = directions
         menu.addItem(turn)
         menu.addItem(.separator())
+        if let mine = model.model(spec.id) {
+            let clothes = NSMenu(), wardrobe = NSMenuItem(title: "Outfit", action: nil, keyEquivalent: "")
+            for (name, id) in [("Original", String?.none)] + (mine.outfits ?? []).map({ ($0.name, $0.id) }) {
+                let i = NSMenuItem(title: name, action: #selector(wearAction), keyEquivalent: "")
+                i.target = self
+                i.representedObject = id
+                i.state = mine.wearing == id ? .on : .off
+                clothes.addItem(i)
+            }
+            clothes.addItem(.separator())
+            let new = NSMenuItem(title: "Wardrobe…", action: #selector(wardrobeAction), keyEquivalent: "")
+            new.target = self
+            clothes.addItem(new)
+            wardrobe.submenu = clothes
+            menu.addItem(wardrobe)
+        }
+        item("Make a Clip…", #selector(clipAction))
+        menu.addItem(.separator())
         item("Send Home", #selector(sendHome))
         return menu
     }
 
+    @objc private func wearAction(_ item: NSMenuItem) {
+        let id = spec.id, outfit = item.representedObject as? String
+        Task { await model.wear(outfit, id) }
+    }
+    @objc private func wardrobeAction() { model.openWardrobe(spec.id) }
+    @objc private func clipAction() { model.openClipMaker(spec.id) }
     @objc private func changeMove() { sim.nextMove() }
     @objc private func faceAction(_ item: NSMenuItem) {
         sim.face(Float(item.tag))
@@ -444,7 +537,7 @@ private final class DancerPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-private final class DancerView: SCNView {
+private final class DancerView: StageCanvas {
     weak var dancer: DesktopDancer?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -456,7 +549,7 @@ private final class DancerView: SCNView {
             dancer?.mouseDown()
         }
     }
-    // Dragging and letting go are followed in `tick`; these only stop SceneKit reacting.
+    // Dragging and letting go are followed in `tick`; without these the events would go on to whatever is behind.
     override func mouseDragged(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {}
     override func scrollWheel(with event: NSEvent) {
@@ -465,7 +558,6 @@ private final class DancerView: SCNView {
         dancer?.turn(by: event.hasPreciseScrollingDeltas ? moved * 0.7 : moved * 9)
     }
     override func rotate(with event: NSEvent) { dancer?.turn(by: Double(event.rotation) * 1.5) }
-    override func magnify(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = dancer?.menu() else { return }
         NSMenu.popUpContextMenu(menu, with: event, for: self)

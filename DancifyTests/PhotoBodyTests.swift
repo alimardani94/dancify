@@ -293,6 +293,33 @@ private extension simd_float4x4 {
         #expect(s.photos.isEmpty && s.drawings.isEmpty)
     }
 
+    @Test func theTailorStartsFromWhatTheyHaveOn() async throws {
+        try await script { $0.problems[.back] = [(400, #"{"error":{"message":"Hiccup"}}"#)] }
+        let tailor = Tailor(), now = [DancerPrompt.View.front: Data([1]), .back: Data([2]), .side: Data([3])]
+        tailor.measure(ImportedModel(id: "model-1", name: "Sam", file: "model.glb"))
+        tailor.wish = "a red suit"
+        var made: [(size: Int, drawings: Int, name: String)] = [], looks = 0
+        func go() async throws {
+            tailor.start(with: PretendOpenAI.images(key: "sk-test")) { looks += 1; return now } deliver: { file, drawings, name in made.append((try Data(contentsOf: file).count, drawings.count, name)) }
+            for _ in 0..<3000 where tailor.isWorking { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try await go()
+        #expect(made.isEmpty && tailor.sketcher.problem?.contains("Hiccup") == true && tailor.sketcher.drawings.count == 2)
+        try await go()
+        #expect(made.count == 1 && made[0].size > 100_000 && made[0].drawings == 3 && made[0].name == "Red Suit" && looks == 2 && tailor.wish.isEmpty)
+        #expect(Dictionary(grouping: asked, by: \.view).mapValues(\.count) == [.front: 1, .back: 2, .side: 1])
+        for ask in asked {
+            let sent = try #require(JSONSerialization.jsonObject(with: ask.body) as? [String: Any]), pictures = (sent["images"] as? [[String: String]] ?? []).compactMap { $0["image_url"] }
+            #expect((sent["prompt"] as? String)?.contains("a red suit") == true)
+            // The back and side see the new front first, and then themselves in the old clothes.
+            #expect(pictures.count == (ask.view == .front ? 1 : 2) && pictures.last == "data:image/jpeg;base64,\(now[ask.view]!.base64EncodedString())")
+        }
+        // Somebody else, or other clothes, and the drawings are of no use any more.
+        tailor.wish = "a hat"
+        tailor.measure(ImportedModel(id: "model-2", name: "Ana", file: "model.glb"))
+        #expect(tailor.wish.isEmpty && tailor.client?.id == "model-2" && tailor.sketcher.drawings.isEmpty)
+    }
+
     @Test func aBadFrontStopsBeforeTheOthersArePaidFor() async throws {
         let side = try png(try await views()[.side]!)
         try await script { $0.drawings[.front] = side }

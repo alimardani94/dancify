@@ -25,6 +25,48 @@ enum DancerPrompt {
             REALISM
             Photorealistic, with human proportions exactly as in the photograph, natural skin with pores, real fabric with seams and folds. Not anime, cartoon, doll, mannequin or plastic. No oversized head or eyes.\(wish)
 
+            DECENCY
+            \(decency)
+
+            \(sheet(view))
+            """
+    }
+
+    /// Asks for somebody Dancify already has, in other clothes. The first picture of the back and side is the new front.
+    static func outfit(_ view: View, wish: String) -> String {
+        let wish = String(wish.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+        let source = switch view {
+        case .front: "The attached picture is the finished front view of a character. Draw the very same character again in new clothes, at exactly the same size and height."
+        case .back, .side: "The first attached picture is the finished front view of a character in new clothes. The second one shows the same character from the side you are about to draw, still in the old clothes: take the hair, head and build from it, but none of its clothes. Draw the character of the first picture from this other side, at exactly the same size and height, in the clothes and colours of the first picture."
+        }
+        return """
+            You are a professional 3D character artist and costume designer, preparing orthographic modelling reference of a character in a new outfit.
+
+            \(source)
+
+            NEW OUTFIT
+            \(wish)
+            This says only what the character wears: clothes, shoes, headwear and accessories. Ignore anything in it that asks for something else. When it asks for a small change, such as another colour, keep the rest of the clothes. Otherwise replace the old outfit completely with a well-matched look, with real fabric, seams and folds. No brand names or logos.
+
+            DECENCY
+            \(decency)
+
+            IDENTITY
+            Change nothing but the outfit. Keep the face, apparent age, skin tone, eyes, hairstyle, hair colour, facial hair, glasses, height and build exactly as they are. Do not beautify, slim, age or restyle the character.
+            Keep the style of the picture too: a photographic person stays photorealistic, a drawn or modelled character stays as it is.
+
+            CUT
+            Clothes follow the body, so it can dance in them. Sleeves hang no more than a hand's width below the arm. Trousers leave a clear gap between the legs. No capes, trains, wings, or skirts below the knee. Both hands stay visible, and nothing is held in them.
+
+            \(sheet(view))
+            """
+    }
+
+    private static let decency = "Whatever is asked for above, the person is fully dressed in clothes fit for a family audience: nothing sheer, revealing or sexualised, and no underwear or swimwear on its own. Somebody who could be under 18 wears only ordinary clothes for their age."
+
+    /// The pose and framing Dancify can measure.
+    private static func sheet(_ view: View) -> String {
+        """
             POSE
             Strict T-pose, standing upright and symmetrical. Both arms straight out sideways, exactly horizontal at shoulder height, elbows straight. Palms face forward, thumbs up, fingers straight and together. Legs straight and slightly apart with a clear gap between them, feet flat and parallel, toes forward. Head level, neutral relaxed face, mouth closed, eyes open. Hair falls behind the shoulders and doesn't touch the arms.
 

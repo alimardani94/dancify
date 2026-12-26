@@ -281,7 +281,8 @@ extension Pastime {
 
         var gap: Double {
             switch self {
-            case .fight, .chat: 0.36
+            case .fight: 0.46
+            case .chat: 0.36
             case .scare: 0.70
             case .kiss: 0.72
             case .whirl: Double(Pastime.whirlRadius)
@@ -315,6 +316,7 @@ extension Pastime {
         // Whoever is about to be scared looks the other way.
         case let .scare(side, sneaks) where !sneaks && t < Self.boo + 0.35: return side == 0 ? -72 : 72
         case let .whirl(side): return side == 0 ? 90 : -90        // straight at each other
+        case let .fight(side, _): return side == 0 ? Self.squareUp : -Self.squareUp
         default: return side.map { $0 == 0 ? 72 : -72 }
         }
     }
