@@ -82,7 +82,7 @@ private struct MenuIcon: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Label("Dancify", systemImage: "figure.dance").onAppear {
+        Label("Dancify", image: "MenuFigure").onAppear {
             model.openGallery = { [openWindow] in
                 openWindow(id: "gallery")
                 NSApp.activate()

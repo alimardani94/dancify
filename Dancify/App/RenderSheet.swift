@@ -82,8 +82,6 @@ enum RenderSheet {
 
         save([0, 1, 4, 5, 7, 9].map { i in image(stages[i], .standing, side: 900) }, columns: 3, side: 800, to: folder.appending(path: "closeup.png"), zoom: 1.5)
 
-        writeIcon(stages[0], to: folder.appending(path: "icon.png"))
-
         for (n, from) in stride(from: 0, to: Move.allCases.count, by: 6).enumerated() {
             let moves = Move.allCases[from..<min(from + 6, Move.allCases.count)]
             let frames = moves.enumerated().flatMap { i, move in
@@ -693,22 +691,6 @@ enum RenderSheet {
     static var isDeaf: Bool { CommandLine.arguments.contains("--deaf") }
     /// `--no-windows` climbs icons even when something covers them.
     static var ignoresWindows: Bool { CommandLine.arguments.contains("--no-windows") }
-
-    private static func writeIcon(_ stage: StageScene, to url: URL) {
-        stage.update(Move.handsUp.pose(beat: 2.2, energy: 0.8), expression: .happy, squash: 0, height: 0, dt: 0)
-        let dancer = Snapshot.render(stage, side: 1500)
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
-                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        let plate = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
-        plate.addClip()
-        NSGradient(starting: NSColor(srgbRed: 1.0, green: 0.48, blue: 0.42, alpha: 1), ending: NSColor(srgbRed: 1.0, green: 0.80, blue: 0.36, alpha: 1))?
-            .draw(in: plate, angle: -90)
-        NSColor(white: 1, alpha: 0.22).setFill()
-        NSBezierPath(ovalIn: NSRect(x: 212, y: 230, width: 600, height: 600)).fill()
-        dancer.draw(in: NSRect(x: -18, y: -10, width: 1080, height: 1080))
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
-    }
 
     private static func image(_ stage: StageScene, _ pose: Pose, side: CGFloat = 420) -> NSImage {
         stage.update(pose, expression: .happy, squash: 0, height: 0, dt: 0)

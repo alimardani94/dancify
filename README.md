@@ -178,6 +178,14 @@ Debug builds can draw contact sheets of every character and move:
 build/Build/Products/Debug/Dancify.app/Contents/MacOS/Dancify --render-sheet ~/Desktop/sheets
 ```
 
+### Changing the logo
+
+[`tools/logo.swift`](tools/logo.swift) is the source of the logo. It draws every size of the app icon and the figure in the menu bar, straight into the asset catalog:
+
+```bash
+swift tools/logo.swift
+```
+
 ### Making a release
 
 ```bash
