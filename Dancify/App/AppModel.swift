@@ -81,6 +81,14 @@ final class AppModel {
     @ObservationIgnored private(set) var dancers: [String: DesktopDancer] = [:]
     /// News from Claude Code and other apps, for a dancer to pass on.
     let news = NewsDesk()
+    let focus = FocusTimer()
+    let meetings = Meetings()
+    let updates = UpdateCheck()
+    /// Sleepy at night, happy about the charger, and in a hat on special days.
+    var noticesDay: Bool { didSet { save("noticesDay", noticesDay); lookAround() } }
+    @ObservationIgnored private var hat: Hat? { didSet { if hat != oldValue { dancers.values.forEach { $0.hat = hat } } } }
+    @ObservationIgnored private var isLate = false
+    @ObservationIgnored private var wasPluggedIn: Bool?
     @ObservationIgnored private(set) lazy var bubble = SpeechBubble(news)
     @ObservationIgnored private var meshes: [String: CharacterMesh] = [:]
     @ObservationIgnored private var ticker: DisplayTicker?
@@ -91,7 +99,7 @@ final class AppModel {
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["size": 280.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": false])
+        d.register(defaults: ["size": 200.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": false, "noticesDay": true])
         size = d.double(forKey: "size")
         danceMode = DanceMode(rawValue: d.string(forKey: "danceMode") ?? "") ?? .withMusic
         inSync = d.bool(forKey: "inSync")
@@ -103,6 +111,7 @@ final class AppModel {
         makesRoom = d.bool(forKey: "makesRoom")
         climbsIcons = d.bool(forKey: "climbsIcons")
         partyLights = d.bool(forKey: "partyLights")
+        noticesDay = d.bool(forKey: "noticesDay")
         style = MusicStyle(rawValue: d.string(forKey: "style") ?? "")
         facings = (d.dictionary(forKey: "facings") as? [String: Double])?.mapValues(Float.init) ?? [:]
     }
@@ -139,10 +148,22 @@ final class AppModel {
         let showsGuideNow = !UserDefaults.standard.bool(forKey: "hasSeenGuide")
         #endif
         news.onChange = { [weak self] in self?.pass(on: $0) }
+        news.onBackToWork = { [weak self] in self?.focus.start() }
+        focus.onChange = { [weak self] in self?.changeFocus($0) }
+        news.onJoin = { [weak self] in self?.meetings.join($0) }
+        meetings.onDue = { [weak self] m, call in
+            self?.news.say(Notice(id: m.id, reason: .meeting(m.start, call), name: m.title, app: "com.apple.iCal", link: m.link))
+        }
+        meetings.onBlocked = { [weak self] in
+            self?.news.say(Notice(id: "calendar", reason: .calendarBlocked, name: "Calendar", link: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")))
+        }
+        updates.onNews = { [weak self] new in self?.news.say(Notice(id: "update", reason: .update, name: "Dancify \(new.version)", link: new.page)) }
         #if DEBUG
-        if !RenderSheet.isCapturing { news.start() }
+        if !RenderSheet.isCapturing { news.start(); meetings.start(); updates.start() }
         #else
         news.start()
+        meetings.start()
+        updates.start()
         #endif
         if showsGuideNow { showsGuide = true; save("hasSeenGuide", true) }
         ticker = DisplayTicker { [weak self] dt in self?.tick(dt) }
@@ -165,6 +186,16 @@ final class AppModel {
         guard let speaker, let dancer = dancers[speaker] else { return }
         if let first = new.first { dancer.announce(first) }
         dancer.carry(bubble)
+    }
+
+    /// Work begins or ends: messages wait until the break.
+    private func changeFocus(_ ended: FocusClock.Phase?) {
+        let reason: Notice.Reason? = switch ended {
+        case .focus: .focusOver(worked: focus.length, rest: focus.rest)
+        case .rest: .breakOver(next: focus.length)
+        case nil: nil
+        }
+        news.focus(focus.phase == .focus, saying: reason.map { Notice(id: "focus", reason: $0, name: "Focus") })
     }
 
     private func canSpeak(_ id: String) -> Bool { !isOutOfSight && dancers[id]?.isSeen == true }
@@ -190,6 +221,7 @@ final class AppModel {
         }
         guard onStage.contains(id), dancers[id] == nil else { return }   // removed while loading
         let dancer = DesktopDancer(spec, stage: stage, size: size, onTop: onTop, facing: facings[id] ?? 0, model: self)
+        dancer.hat = hat
         dancers[id] = dancer
         dancer.enter(avoiding: dancers.values.filter { $0 !== dancer }.map(\.homeX))
         dancer.setHidden(isOutOfSight)
@@ -464,7 +496,8 @@ final class AppModel {
 
     /// What the music listener is up to, in words.
     var musicMessage: String {
-        switch music.status {
+        if !music.isProblem, let message = focus.message { return message }
+        return switch music.status {
         case .starting: "Getting ready to listen…"
         case .silent: danceMode == .always ? "Dancing without music." : "Play some music and they’ll dance."
         case .listening(bpm: 0): "Finding the beat…"
@@ -561,7 +594,19 @@ final class AppModel {
         pause = pausesItself || hidesInFullScreen ? PauseReason.current(onLowBattery: pausesItself, inFullScreen: hidesInFullScreen) : nil
         // Behind the windows they aren't in anybody's way.
         isMakingRoom = makesRoom && onTop && isUserElsewhere
+        noticeDay()
         findPerches()
+    }
+
+    private func noticeDay() {
+        let now = Date.now, isPluggedIn = PauseReason.isPluggedIn
+        defer { wasPluggedIn = isPluggedIn }
+        isLate = noticesDay && Day.isLate(now)
+        hat = noticesDay ? Day.hat(now) : nil
+        #if DEBUG
+        if RenderSheet.isCapturing { isLate = false; hat = RenderSheet.hat }
+        #endif
+        if noticesDay, wasPluggedIn == false, isPluggedIn, focus.phase != .focus, !isOutOfSight { dancers.values.forEach { $0.cheer() } }
     }
 
     /// Works out which icons can be climbed right now.
@@ -622,7 +667,9 @@ final class AppModel {
             : isSaving ? (isFast ? 30 : 20) : extraSmooth || isFast ? 60 : 30
         ticker?.rate = rate
         let always = danceMode == .always
-        let isDancing = always || music.isPlaying
+        // Nobody dances in front of somebody who has work to do. The break is for that.
+        let isDancing = focus.phase != .focus && (always || music.isPlaying || focus.phase == .rest)
+        director.temper = focus.phase == .focus ? .quiet : isLate ? .sleepy : .usual
         if isDancing { director.reset() }
         if isMakingRoom { director.reset() } else if !isDancing || director.hasRequest {
             for (id, order) in director.update(dt, everybody, isIdle: !isDancing) { dancers[id]?.follow(order, asked: director.hasRequest) }

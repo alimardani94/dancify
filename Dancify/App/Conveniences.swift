@@ -19,6 +19,16 @@ final class HideShortcut {
     }
 }
 
+/// Settings kept between launches.
+enum Setting {
+    @MainActor static func save(_ key: String, _ value: Any) {
+        #if DEBUG
+        if RenderSheet.isCapturing || AppDelegate.isTesting { return }   // test runs leave the real settings alone
+        #endif
+        UserDefaults.standard.set(value, forKey: key)
+    }
+}
+
 enum OpenAtLogin {
     static var isOn: Bool { SMAppService.mainApp.status == .enabled }
     /// macOS may still want the user to allow it in System Settings.
@@ -35,6 +45,9 @@ enum PauseReason: Equatable, Sendable {
         if onLowBattery, isBatteryLow { return .lowBattery }
         return inFullScreen && isFullScreenInFront ? .fullScreen : nil
     }
+
+    /// Running on the charger, as a Mac without a battery always is.
+    static var isPluggedIn: Bool { IOPSGetProvidingPowerSourceType(IOPSCopyPowerSourcesInfo().takeRetainedValue())?.takeUnretainedValue() as String? == kIOPMACPowerKey }
 
     private static var isBatteryLow: Bool {
         let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()

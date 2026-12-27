@@ -89,6 +89,7 @@ final class DesktopDancer: NSObject {
     /// Other clothes, shown off right away.
     func change(into spec: CharacterSpec, stage: StageScene) {
         self.stage = stage
+        stage.hat = hat
         view.show(stage)
         become(spec)
         stage.celebrate()
@@ -100,10 +101,16 @@ final class DesktopDancer: NSObject {
 
     /// Draws attention to what they have to say.
     func announce(_ notice: Notice) {
-        if notice.reason == .finished { stage.celebrate() }
+        switch notice.reason { case .finished, .focusOver: stage.celebrate(); default: break }
         guard canAnnounce else { return }
-        sim.ask(notice.isAsking ? .knock : .wave, isDancing: false)
+        sim.ask(notice.isUrgent ? .knock : .wave, isDancing: false)
     }
+
+    /// Hands up, for good news.
+    func cheer() { if sim.isFree { sim.ask(.perform(.handsUp), isDancing: false) } }
+
+    /// For a special day.
+    var hat: Hat? { didSet { stage.hat = hat } }
 
     /// Takes a speech bubble along, just over the head.
     func carry(_ bubble: SpeechBubble) {

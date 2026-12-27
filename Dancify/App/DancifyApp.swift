@@ -82,7 +82,14 @@ private struct MenuIcon: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Label("Dancify", image: "MenuFigure").onAppear {
+        HStack(spacing: 4) {
+            Image("MenuFigure")
+            // How much longer, so nobody has to open the menu.
+            if model.focus.isRunning { Text("\(model.focus.minutesLeft) min") }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.focus.message.map { "Dancify. \($0)" } ?? "Dancify")
+        .onAppear {
             model.openGallery = { [openWindow] in
                 openWindow(id: "gallery")
                 NSApp.activate()
@@ -102,6 +109,16 @@ private struct MenuContent: View {
         Text(model.isHidden ? "Dancers Hidden" : model.pause?.label ?? model.musicMessage)
         Divider()
         Button("Open Dancify…") { openGallery() }
+        if let new = model.updates.available { Button("Get Dancify \(new.version)…") { NSWorkspace.shared.open(new.page) } }
+        Divider()
+        switch model.focus.phase {
+        case .focus: Button("Stop Focusing") { model.focus.stop() }
+        case .rest:
+            Button("End the Break") { model.focus.stop() }
+            Button("Focus Again for \(FocusTimer.minutes(model.focus.length))") { model.focus.start() }
+        case nil: Button("Focus for \(FocusTimer.minutes(model.focus.length))") { model.focus.start() }
+        }
+        Divider()
         Menu("Dancers") {
             if !model.imported.isEmpty { Section("Added by You") { toggles(model.imported.map(\.spec)) } }
             Section("People") { toggles(CharacterSpec.realistic) }

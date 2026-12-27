@@ -38,6 +38,9 @@ final class StageScene {
     private lazy var props = PropBox(in: scene.rootNode)
     private lazy var bandage = Bandage(in: scene.rootNode)
     private var isBandaged = false
+    private lazy var hats = HatBox(in: scene.rootNode)
+    private var wearsHat = false
+    var hat: Hat?
     private let key: SCNLight
     private lazy var lights = PartyLights(in: scene.rootNode)
     private lazy var confetti = Confetti(in: scene.rootNode)
@@ -113,6 +116,9 @@ final class StageScene {
         let s = rig.solved
         props.place(prop, solved: s, size: rig.skeleton.hipHeight / Skeleton.referenceHipHeight, facing: facing)
         if injury != nil || isBandaged { bandage.place(injury, on: rig.skeleton, brow: rig.brow, solved: s); isBandaged = injury != nil }
+        // A bandaged head has no room for one.
+        let hat = injury?.part == .head ? nil : hat
+        if hat != nil || wearsHat { hats.place(hat, on: rig.skeleton, brow: rig.brow, solved: s); wearsHat = hat != nil }
         let points = [s[.hips], s[.footL], s[.footR], s[.head]]
         let low = points.filter { $0.y < 0.55 }
         let xs = (low.isEmpty ? points : low).map(\.x), zs = (low.isEmpty ? points : low).map(\.z)

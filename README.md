@@ -21,6 +21,9 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 - **Clips.** Film any dancer as a video, a GIF or a picture, in front of a synthwave sunset, under a mirror ball, or with no background at all.
 - **Party Lights.** Coloured lights and a glowing floor that pump with the drums, and confetti when the drop comes.
 - **They tell you when something needs you.** When a Claude Code or Codex session on your Mac waits for your permission or finishes a longer task, a dancer knocks on the screen and says so. They can also watch the apps that matter to you, such as Mail or Slack, for new messages. All of it is off until you turn it on.
+- **They remind you of meetings.** A dancer knocks on the screen five minutes before anything in your calendar, and again when it starts. One click joins the call. Off until you turn it on.
+- **A focus timer.** Start it from the menu bar. The dancers keep quiet while you work, then knock when it's time for a break and dance through it.
+- **They notice the day.** Sleepy late at night, pleased when you plug in the charger, and in a hat on special days.
 - **Out of your way, if you like.** Turn on *Move to the corners* in Settings, and when you switch to another app they walk to the bottom corners and shrink. Back on the desktop, they return to their spots.
 - **A life without music.** They nap, juggle, drink coffee, take selfies, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other, blow kisses, or take each other by the hands and spin around.
 - **They mind each other.** Bump one dancer into another and they back off with their hands up. Put them down gently next to each other and they spin around together.
@@ -34,7 +37,7 @@ macOS 14.4 or later, on an Apple silicon or Intel Mac.
 
 ## Install
 
-1. Download `Dancify-1.4.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
+1. Download `Dancify-1.5.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
 2. Open it and drag **Dancify** to **Applications**.
 3. Open Dancify. The app isn't notarised by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down to the message about Dancify, and click **Open Anyway**.
 
@@ -86,10 +89,13 @@ Dance style and size are at the bottom of the gallery. For everything else, open
 - whether they all dance the same routine
 - gravity, and extra-smooth dancing, which uses more power
 - climbing onto files and folders (off until you turn it on)
-- what the dancers tell you about: Claude Code, Codex, and apps you choose
+- what the dancers tell you about: Claude Code, Codex, apps you choose, and meetings
+- how long the focus timer runs, and the break after it
+- whether they notice the time of day
 - moving to the corners while you work in another app (off until you turn it on), or hiding in full-screen apps
 - pausing when the battery is below 15%
 - opening at login
+- looking for new versions
 
 ## Adding your own dancers
 
@@ -145,7 +151,22 @@ Open Settings and look under **Tell Me When Something Needs Me**. A dancer you c
 - **Codex:** a session needs your approval, or finished a task that took longer than 20 seconds. This adds hooks to `~/.codex/hooks.json`. Codex runs them only after you trust them: type `/hooks` in Codex, or look under Hooks in the settings of its app.
 - **Other apps:** the number on an app's icon in the Dock went up. Dancify sees that number and nothing else. Apps that show no number can't be watched.
 
+- **Meetings:** five minutes before anything in the Mac's Calendar app, and again when it starts. A click opens the call if there is a link to one in the invitation (Zoom, Google Meet, Teams, Webex, FaceTime, Whereby or Jitsi), and Calendar if not. All-day events and invitations you declined are left out. For a Google or Outlook calendar, first add the account under **System Settings → Internet Accounts**. macOS asks whether Dancify may see your calendar. After an update it may ask again, and if it keeps the calendar closed, a dancer tells you.
+
 Turning a switch off takes its hooks out again. The hooks leave a short note in Dancify's own folder, which is read once and deleted. Nothing leaves your Mac. Sessions in the cloud can't be followed, because neither Claude Code nor Codex runs these hooks there.
+
+## The focus timer
+
+Choose **Focus for 25 Minutes** in the menu bar, or press the timer button in the gallery. The time left is shown next to the icon.
+
+- **While you work**, the dancers sit, nap, meditate or drink coffee, even with music on. News from other apps waits. Meetings, Claude Code and Codex still get through.
+- **When the time is up**, somebody knocks, and they dance through your break. When that is over they knock again, and a click starts the next round.
+
+Both lengths can be changed in Settings. If the Mac sleeps through the end, the timer stops quietly.
+
+## New versions
+
+Once a day, Dancify asks GitHub whether there is a newer version, and a dancer tells you if so. It sends nothing about you or your Mac beyond what any visit to GitHub does, and never installs anything by itself. Turn it off in Settings under **Look for new versions**.
 
 ## How it works
 
@@ -158,6 +179,7 @@ Turning a switch off takes its hooks out again. The hooks leave a short note in 
 | `Dancify/Clip` | Filming a dancer: the backgrounds, and writing videos, GIFs and pictures |
 | `Dancify/Models` | Loading models, fitting them to the dancers' skeleton, `.dancer` files, and recorded dances |
 | `Dancify/Stage` | The transparent windows, drawing, falling, landing on each other, dragging, gestures and party lights |
+| `Dancify/Day` | The focus timer, meetings, new versions, and what day it is |
 | `Dancify/News` | Following Claude Code, Codex and other apps, and the speech bubble |
 | `Dancify/UI`, `Dancify/App` | The gallery, settings, menu bar and app setup |
 

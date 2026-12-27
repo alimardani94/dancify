@@ -102,14 +102,34 @@ private struct NoticeRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(notice.project == nil ? "Open \(notice.name)" : "Go to the session")
+            .help(help)
             Button("Dismiss", systemImage: "xmark.circle.fill") { desk.dismiss(notice) }
                 .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(isHovered ? .secondary : .tertiary)
         }
         .onHover { isHovered = $0 }
     }
 
+    private var help: String {
+        switch notice.reason {
+        case .focusOver: "Dismiss"
+        case .breakOver: "Focus again"
+        case .meeting: notice.link == nil ? "Open Calendar" : "Join the call"
+        case .calendarBlocked: "Open System Settings"
+        case .update: "See what’s new"
+        default: notice.project == nil ? "Open \(notice.name)" : "Go to the session"
+        }
+    }
+
     private var subtitle: String? {
+        switch notice.reason {
+        case let .focusOver(worked, rest): return "\(FocusTimer.minutes(worked)) done. Back in \(rest)."
+        case let .breakOver(next): return "Click to focus for \(FocusTimer.minutes(next))."
+        case let .meeting(start, call):
+            return "\(call == .soon ? "Starts" : "Started") at \(start.formatted(date: .omitted, time: .shortened))" + (notice.link == nil ? "" : ". Click to join.")
+        case .calendarBlocked: return "Click to allow it, or you’ll miss meetings."
+        case .update: return "Click to see what’s new."
+        default: break
+        }
         if case let .messages(count) = notice.reason { return count.map { "\($0.formatted()) waiting" } }
         if case let .permission(tool?) = notice.reason, let project = notice.project { return "\(project), to use \(tool)" }
         return notice.project
@@ -123,6 +143,11 @@ private struct NoticeRow: View {
         case .finished: "checkmark.circle.fill"
         case .stopped: "exclamationmark.triangle.fill"
         case .messages: "envelope.badge.fill"
+        case .focusOver: "cup.and.saucer.fill"
+        case .breakOver: "timer"
+        case .meeting: notice.link == nil ? "calendar" : "video.fill"
+        case .calendarBlocked: "calendar.badge.exclamationmark"
+        case .update: "sparkles"
         }
     }
 
@@ -130,7 +155,10 @@ private struct NoticeRow: View {
         switch notice.reason {
         case .finished: .green
         case .stopped: .red
-        case .messages: .blue
+        case .messages, .meeting(_, .soon): .blue
+        case .meeting(_, .now): .red
+        case .focusOver: .green
+        case .update: .purple
         default: .orange
         }
     }

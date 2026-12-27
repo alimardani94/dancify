@@ -73,6 +73,8 @@ struct GalleryView: View {
                 .help("Do something with all the dancers at once")
                 Toggle(isOn: $model.partyLights) { Label("Party Lights", systemImage: "party.popper") }
                     .help("Coloured lights on the beat, and confetti when the music drops")
+                Toggle(isOn: Binding { model.focus.isRunning } set: { $0 ? model.focus.start() : model.focus.stop() }) { Label("Focus", systemImage: "timer") }
+                    .help(model.focus.isRunning ? "Stop the timer" : "Focus for \(FocusTimer.minutes(model.focus.length)), while the dancers keep quiet")
                 Toggle(isOn: $model.isHidden) { Label("Hide", systemImage: model.isHidden ? "eye.slash" : "eye") }
                     .help(model.isHidden ? "Show the dancers (⌃⌥D)" : "Hide the dancers (⌃⌥D)")
             }

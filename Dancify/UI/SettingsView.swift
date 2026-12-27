@@ -27,6 +27,12 @@ struct SettingsView: View {
                 }
                 .disabled(!model.gravity)
             }
+            Section {
+                Toggle(isOn: $model.noticesDay) {
+                    Text("Notice the time of day")
+                    Text("Sleepy late at night, pleased when you plug in the charger, and in a hat on special days.")
+                }
+            }
             Section("Dancing") {
                 Picker("When to dance", selection: $model.danceMode) {
                     ForEach(AppModel.DanceMode.allCases) { Text($0.label).tag($0) }
@@ -42,7 +48,8 @@ struct SettingsView: View {
                     Text("Uses more power.")
                 }
             }
-            NewsSection(news: model.news)
+            NewsSection(news: model.news, meetings: model.meetings)
+            FocusSection(focus: model.focus)
             Section("While You Work") {
                 Toggle(isOn: $model.makesRoom) {
                     Text("Move to the corners")
@@ -59,6 +66,7 @@ struct SettingsView: View {
                     Text("Open at login")
                     if let problem = model.loginProblem { Text(problem) } else if OpenAtLogin.needsApproval { Text("Allow Dancify in System Settings under Login Items.") }
                 }
+                UpdateRow(updates: model.updates)
             }
         }
         .formStyle(.grouped)
@@ -69,6 +77,7 @@ struct SettingsView: View {
 /// What a dancer speaks up about.
 private struct NewsSection: View {
     @Bindable var news: NewsDesk
+    let meetings: Meetings
 
     var body: some View {
         Section {
@@ -102,6 +111,10 @@ private struct NewsSection: View {
                     }
                 }
             }
+            Toggle(isOn: Binding { meetings.isOn } set: { meetings.set($0) }) {
+                Text("Meetings")
+                Text(meetings.problem ?? "Five minutes before anything in your Calendar app, and again when it starts. A click joins the call. macOS asks you to allow this, and nothing leaves your Mac.")
+            }
             Toggle("Play a sound", isOn: $news.hasSound)
             Button("Show an Example") { news.pretend([SessionEvent("PermissionRequest", session: "example", folder: "/Example Project", tool: "Bash")]) }
         } header: {
@@ -133,6 +146,47 @@ private struct NewsSection: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         guard panel.runModal() == .OK, let id = panel.url.flatMap(Bundle.init(url:))?.bundleIdentifier else { return }
         news.add(app: id)
+    }
+}
+
+private struct FocusSection: View {
+    @Bindable var focus: FocusTimer
+
+    var body: some View {
+        Section {
+            Picker("Focus for", selection: $focus.length) { ForEach(FocusTimer.lengths, id: \.self) { Text(FocusTimer.minutes($0)).tag($0) } }
+            Picker("Then a break of", selection: $focus.rest) { ForEach(FocusTimer.breaks, id: \.self) { Text(FocusTimer.minutes($0)).tag($0) } }
+        } header: {
+            Text("Focus Timer")
+        } footer: {
+            Text("Start it from the menu bar. The dancers keep quiet, even with music on, and messages from other apps wait until your break.")
+        }
+    }
+}
+
+private struct UpdateRow: View {
+    @Bindable var updates: UpdateCheck
+
+    var body: some View {
+        Toggle(isOn: $updates.isOn) {
+            Text("Look for new versions")
+            Text("Asks GitHub once a day, and tells you. Nothing is installed by itself.")
+        }
+        LabeledContent(message) {
+            if let new = updates.available { Button("See What’s New") { NSWorkspace.shared.open(new.page) } } else {
+                Button("Check Now") { Task { await updates.look() } }.disabled(updates.outcome == .checking)
+            }
+        }
+    }
+
+    private var message: String {
+        if let new = updates.available { return "Dancify \(new.version) is out" }
+        return switch updates.outcome {
+        case .checking: "Checking…"
+        case .failed: "GitHub couldn’t be reached"
+        case .upToDate: "You have the newest version, \(UpdateCheck.current)"
+        case nil: "Version \(UpdateCheck.current)"
+        }
     }
 }
 

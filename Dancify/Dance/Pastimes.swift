@@ -603,6 +603,10 @@ struct IdleDirector: Sendable {
     /// `isAsked`: the viewer wanted this one, so it goes on even while music plays.
     private struct Pair { var a: String, b: String, kind: Pastime.Meeting, hasMet = false, isAsked = false }
 
+    /// Calmer than usual, they keep to themselves.
+    enum Temper: Sendable { case usual, sleepy, quiet }
+    var temper = Temper.usual { didSet { if temper != oldValue { ahead = [:] } } }
+
     private var pair: Pair?
     private var wait: [String: Double] = [:]
     /// What each has yet to do before anything comes round again.
@@ -691,7 +695,7 @@ struct IdleDirector: Sendable {
         let taken = Set([pair?.a, pair?.b].compactMap { $0 })
         var free = dancers.filter { $0.isFree && !taken.contains($0.id) && !orders.map(\.0).contains($0.id) }
         let below = free.filter { !$0.isPerched }.sorted { $0.position.x < $1.position.x }
-        if pair == nil, untilMeeting <= 0, below.count >= 2 {
+        if pair == nil, temper == .usual, untilMeeting <= 0, below.count >= 2 {
             let neighbours = zip(below, below.dropFirst()).filter { a, b in
                 abs(a.position.y - b.position.y) < 4 && b.position.x - a.position.x < 8 * a.pointsPerMetre
             }
@@ -706,7 +710,7 @@ struct IdleDirector: Sendable {
         }
 
         // With a meeting due, nobody settles into a chair while a neighbour is about to be free.
-        let isGathering = pair == nil && untilMeeting < 3 && dancers.count(where: { !$0.isPerched }) >= 2
+        let isGathering = temper == .usual && pair == nil && untilMeeting < 3 && dancers.count(where: { !$0.isPerched }) >= 2
         claims = claims.filter { id, _ in byID[id].map { $0.isPerched || $0.isBusy } ?? false }
         for d in free {
             let left = (wait[d.id] ?? .random(in: 1.5...6, using: &random)) - dt
@@ -718,13 +722,13 @@ struct IdleDirector: Sendable {
                 stay[d.id] = more - 1
                 if more <= 0 { stay[d.id] = nil; orders.append((d.id, .hopDown)); continue }
                 // The view is what they came for.
-                let next = d.isCramped || more % 2 == 1 ? .dangle : Pastime.onPerch.filter { $0 != .dangle }.randomElement(using: &random)!
+                let next = d.isCramped || temper != .usual || more % 2 == 1 ? .dangle : Pastime.onPerch.filter { $0 != .dangle }.randomElement(using: &random)!
                 orders.append((d.id, .start(next)))
                 continue
             }
             let taken = dancers.filter { $0.isPerched || $0.isBusy }.map(\.position.x) + claims.values.map(\.x), room = d.perches.filter { p in taken.allSatisfy { abs($0 - p.x) > 0.8 * d.pointsPerMetre } }
             sinceClimb[d.id, default: 1] += 1
-            if !isGathering, sinceClimb[d.id]! > 2, let goal = room.randomElement(using: &random) {
+            if temper == .usual, !isGathering, sinceClimb[d.id]! > 2, let goal = room.randomElement(using: &random) {
                 sinceClimb[d.id] = 0
                 claims[d.id] = goal
                 orders.append((d.id, .climb(goal)))
@@ -738,7 +742,7 @@ struct IdleDirector: Sendable {
     /// Everybody goes through everything once, in an order of their own, before anything comes round again.
     private mutating func next(for id: String, isBrief: Bool) -> Pastime {
         var list = ahead[id] ?? []
-        if list.isEmpty { list = Pastime.alone.shuffled(using: &random) }
+        if list.isEmpty { list = (temper == .quiet ? Pastime.quiet : temper == .sleepy ? Pastime.sleepy : Pastime.alone).shuffled(using: &random) }
         let i = isBrief ? list.lastIndex(where: Pastime.brief.contains) : list.count - 1
         let choice = i.map { list.remove(at: $0) } ?? Pastime.brief.randomElement(using: &random)!
         ahead[id] = list

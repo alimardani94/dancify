@@ -19,6 +19,10 @@ extension Pastime {
     static let alone: [Pastime] = [.sit, .nap, .phone, .coffee, .juggle, .pushUps, .starJumps, .meditate, .knock, .stretch, .yawn]
     /// Over quickly, for when a neighbour is about to come by.
     static let brief: [Pastime] = [.yawn, .stretch, .knock, .starJumps]
+    /// Nothing that draws the eye, while the user works.
+    static let quiet: [Pastime] = [.sit, .nap, .meditate, .coffee]
+    /// Late in the evening.
+    static let sleepy: [Pastime] = [.nap, .yawn, .sit, .stretch, .nap, .yawn]
     /// Needs no more room than the top of a folder.
     static let onPerch: [Pastime] = [.dangle, .phone, .coffee, .juggle, .knock, .stretch, .yawn]
 

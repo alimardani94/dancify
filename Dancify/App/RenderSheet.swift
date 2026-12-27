@@ -66,6 +66,20 @@ enum RenderSheet {
             }
             return true
         }
+        // `--hats <folder>` tries every hat on everybody.
+        if let i = args.firstIndex(of: "--hats"), i + 1 < args.count {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Task {
+                var stages = CharacterSpec.roster.map { StageScene(CharacterSculptor.build($0)) }
+                for spec in CharacterSpec.realistic { if let stage = try? await AppModel.shared.stage(for: spec) { stages.append(stage) } }
+                for hat in Hat.allCases {
+                    save(stages.map { $0.hat = hat; return image($0, Move.handsUp.pose(beat: 2.2, energy: 0.8)) }, columns: 7, side: 300, to: folder.appending(path: "\(hat).png"), zoom: 1.25)
+                }
+                NSApp.terminate(nil)
+            }
+            return true
+        }
         guard let i = args.firstIndex(of: "--render-sheet"), i + 1 < args.count else { return false }
         let folder = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -620,6 +634,22 @@ enum RenderSheet {
                 SessionEvent("Stop", session: "b", folder: "/Projects/Website", lastMessage: "**All 114 tests pass.** The new checkout page is ready for you to try on the test server, with the wording you asked for."),
             ])
         } }
+        // `--focus 4` starts the timer after so many seconds, with a second for every minute: 15 of work, and then 10 of break.
+        if let wait = seconds("--focus") { Task {
+            let focus = AppModel.shared.focus
+            focus.minute = 1; focus.length = 15; focus.rest = 10
+            try? await Task.sleep(for: .seconds(wait))
+            focus.start()
+        } }
+        // `--remind 4` has a meeting coming up and a new version out.
+        if let wait = seconds("--remind") { Task {
+            try? await Task.sleep(for: .seconds(wait))
+            let app = AppModel.shared, review = Meeting(id: "m", title: "Design review", start: .now + 290, link: URL(string: "https://meet.google.com/abc-defg-hij"))
+            app.updates.hear(UpdateCheck.Release(tag: "v99.0", page: URL(string: "https://github.com/alimardani94/dancify/releases/tag/v99.0")!))
+            app.meetings.onDue(review, .soon)
+            try? await Task.sleep(for: .seconds(10))
+            app.meetings.onDue(review, .now)
+        } }
         if let count = seconds("--troupe") { Task { for spec in CharacterSpec.roster.prefix(Int(count)) { await AppModel.shared.add(spec.id) } } }
         if args.contains("--closed") { Task { try? await Task.sleep(for: .seconds(2)); NSApp.windows.filter { $0.title == "Dancify" }.forEach { $0.close() } } }
         if args.contains("--always") { AppModel.shared.danceMode = .always }
@@ -639,7 +669,7 @@ enum RenderSheet {
             now = time
             let mark = times.count > 1 ? "t\(Int(time))-" : ""
             for (n, window) in NSApp.windows.enumerated() where window.isVisible {
-                guard let view = window.contentView, view.bounds.width > 100 else { continue }
+                guard let view = window.contentView, view.bounds.width > 100 || window.className.contains("StatusBar") else { continue }
                 let rep: NSBitmapImageRep?
                 if let stage = view as? StageCanvas {
                     rep = stage.picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))
@@ -687,6 +717,8 @@ enum RenderSheet {
     }
 
     static var isCapturing: Bool { CommandLine.arguments.contains("--capture") }
+    /// `--hat party` puts one on for a trial run, whatever the date.
+    static var hat: Hat? { CommandLine.arguments.contains("--hat") ? Hat.allCases.first { CommandLine.arguments.contains("\($0)") } : nil }
     /// `--deaf` leaves the sound alone, so a copy that is new to macOS doesn't stop to ask for it.
     static var isDeaf: Bool { CommandLine.arguments.contains("--deaf") }
     /// `--no-windows` climbs icons even when something covers them.

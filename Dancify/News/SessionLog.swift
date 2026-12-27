@@ -37,19 +37,32 @@ struct SessionEvent: Decodable, Equatable, Sendable {
 
 /// What a dancer has to say.
 struct Notice: Identifiable, Equatable, Sendable {
-    enum Reason: Equatable, Sendable { case permission(tool: String?), question, plan, finished, stopped, messages(Int?) }
-    /// The session, or the app.
+    enum Reason: Equatable, Sendable {
+        case permission(tool: String?), question, plan, finished, stopped, messages(Int?)
+        /// The focus timer: how long they worked and what comes next, in minutes.
+        case focusOver(worked: Int, rest: Int), breakOver(next: Int)
+        case meeting(Date, Meeting.Call), calendarBlocked, update
+    }
+    /// The session, the app, or whatever else it is about.
     let id: String
     var reason: Reason
-    /// Who it is about: an assistant, or an app.
+    /// Who it is about: an assistant, an app, a meeting or a version.
     var name: String
     /// Which project, for an assistant.
     var project: String?
     var detail: String?
     var app: String?
+    /// Opened with a click.
+    var link: URL?
 
     /// The assistant can't go on without the user.
     var isAsking: Bool { switch reason { case .permission, .question, .plan: true; default: false } }
+    /// Worth a knock on the screen, rather than a wave.
+    var isUrgent: Bool { switch reason { case .focusOver, .breakOver, .meeting, .calendarBlocked: true; default: isAsking } }
+    /// A meeting doesn't wait for anybody, an assistant does.
+    fileprivate var rank: Int { if case .meeting = reason { 0 } else { isUrgent ? 1 : 2 } }
+    /// Can wait until somebody has finished their work.
+    var canWait: Bool { switch reason { case .messages, .update: true; default: false } }
 
     var title: String {
         switch reason {
@@ -59,6 +72,11 @@ struct Notice: Identifiable, Equatable, Sendable {
         case .finished: "\(name) is done"
         case .stopped: "\(name) had to stop"
         case .messages: "Something new in \(name)"
+        case .focusOver: "Time for a break"
+        case .breakOver: "The break is over"
+        case .meeting: name
+        case .calendarBlocked: "Dancify can’t see your calendar"
+        case .update: "\(name) is out"
         }
     }
 }
@@ -83,10 +101,10 @@ struct SessionLog {
     /// Somebody is being waited for, so finished tools are worth hearing about.
     var isWaiting: Bool { sessions.values.contains { $0.notice?.isAsking == true } }
 
-    /// What to show, with whatever holds Claude up first.
-    func notices(at now: Double) -> [Notice] {
-        sessions.values.filter { $0.notice != nil && $0.due <= now }
-            .sorted { ($0.notice!.isAsking ? 0 : 1, $0.due, $0.notice!.id) < ($1.notice!.isAsking ? 0 : 1, $1.due, $1.notice!.id) }.compactMap(\.notice)
+    /// What to show, with whatever can't wait first. While the user is focusing, what can wait does.
+    func notices(at now: Double, isFocusing: Bool = false) -> [Notice] {
+        sessions.values.filter { $0.notice.map { !(isFocusing && $0.canWait) } == true && $0.due <= now }
+            .sorted { ($0.notice!.rank, $0.due, $0.notice!.id) < ($1.notice!.rank, $1.due, $1.notice!.id) }.compactMap(\.notice)
     }
 
     /// When there is something new to show or to take down.
@@ -135,16 +153,24 @@ struct SessionLog {
 
     /// The number on an app's icon went up.
     mutating func hear(_ count: Int?, from name: String, app: String, at now: Double) {
-        sessions[app] = Session(notice: Notice(id: app, reason: .messages(count), name: name, app: app), due: now)
+        hear(Notice(id: app, reason: .messages(count), name: name, app: app), at: now)
     }
 
-    private static func stay(_ notice: Notice) -> Double { notice.isAsking ? longest : stay }
+    /// Something Dancify noticed by itself.
+    mutating func hear(_ notice: Notice, at now: Double) { sessions[notice.id] = Session(notice: notice, due: now) }
 
-    /// Takes down what has been up long enough. It waits for somebody who is away.
-    mutating func tidy(at now: Double, isAway: Bool) {
+    private static func stay(_ notice: Notice) -> Double {
+        // Until it has well and truly started.
+        if case .meeting = notice.reason { return 2 * Meeting.notice }
+        return notice.isAsking ? longest : stay
+    }
+
+    /// Takes down what has been up long enough. It waits for somebody who is away or focusing, except for a meeting: nobody wants to hear of one that is over.
+    mutating func tidy(at now: Double, isAway: Bool, isFocusing: Bool = false) {
         for (id, s) in sessions {
             guard let notice = s.notice, now - s.due >= Self.stay(notice) - 0.01 else { continue }
-            if isAway { sessions[id]!.due = now - Self.stay(notice) + 20 } else { dismiss(id) }
+            let isMeeting = if case .meeting = notice.reason { true } else { false }
+            if isAway && !isMeeting || isFocusing && notice.canWait { sessions[id]!.due = now - Self.stay(notice) + 20 } else { dismiss(id) }
         }
     }
 

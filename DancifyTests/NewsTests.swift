@@ -119,11 +119,18 @@ import Testing
     @Test(arguments: Assistant.allCases) func theHookLeavesANote(assistant: Assistant) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "home-\(UUID().uuidString)"), inbox = home.appending(path: AssistantHooks.folder)
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        // The real pgrep leaves out whoever started it, which is Dancify in a test. This one says what it is told.
+        let tools = home.appending(path: "bin"), pgrep = tools.appending(path: "pgrep")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        func pretend(isRunning: Bool) throws {
+            try "#!/bin/sh\nexit \(isRunning ? 0 : 1)\n".write(to: pgrep, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pgrep.path)
+        }
         func run(_ event: String) throws -> [URL] {
             let p = Process(), input = Pipe(), output = Pipe()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
             p.arguments = ["-c", AssistantHooks(assistant).command(for: event)]
-            p.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin", "__CFBundleIdentifier": "com.apple.Terminal"]
+            p.environment = ["HOME": home.path, "PATH": "\(tools.path):/usr/bin:/bin", "__CFBundleIdentifier": "com.apple.Terminal"]
             p.standardInput = input
             p.standardOutput = output
             try p.run()
@@ -135,6 +142,9 @@ import Testing
             #expect(said == (assistant == .codex && event == "Stop" ? "{}\n" : ""), "the assistant would read it")
             return try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }
         }
+        try pretend(isRunning: false)
+        #expect(try run("PermissionRequest").isEmpty, "nobody is there to read it")
+        try pretend(isRunning: true)
         #expect(try run("PostToolUse").isEmpty, "nobody is waiting")
         let note = try #require(try run("PermissionRequest").first), event = try #require(SessionEvent(Data(contentsOf: note)))
         #expect(event.assistant == assistant && event.app == "com.apple.Terminal" && event.tool == "Bash" && event.session == "s")

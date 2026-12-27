@@ -6,17 +6,27 @@ enum Expression: Sendable { case neutral, happy, scared, dizzy, yawning, asleep 
 /// An oval round the forehead, hair included, for tying something around it. In metres from the head joint.
 struct Brow: Equatable, Sendable {
     var height: Float, halfWidth: Float, front: Float, back: Float
+    /// The top of the head, for putting a hat on it. Ears, a crest or a pompom go through the hat instead of lifting it.
+    var top: Float
 
     /// `points` are the surface of the head at rest. A ponytail doesn't count.
     init(height: Float, points: some Sequence<V3>, headSize: Float) {
         self.height = height
-        halfWidth = 0; front = 0; back = 0
-        for p in points where abs(p.y - height) < 0.016 && abs(p.x) < 0.3 && abs(p.z) < 0.3 {
+        halfWidth = 0; front = 0; back = 0; top = 0
+        // How far each slice of the head reaches to the sides, and to the front and back.
+        let slice: Float = 0.012
+        var reach: [Int: SIMD2<Float>] = [:]
+        for p in points where abs(p.x) < 0.3 && abs(p.z) < 0.3 {
+            if p.y > height { reach[Int(p.y / slice)] = simd_max(reach[Int(p.y / slice)] ?? .zero, SIMD2(abs(p.x), abs(p.z))) }
+            guard abs(p.y - height) < 0.016 else { continue }
             halfWidth = max(halfWidth, abs(p.x)); front = max(front, p.z); back = max(back, -p.z)
         }
         // Nothing sensible there: about as wide as most heads.
         if halfWidth < 0.04 || front < 0.03 { halfWidth = 0.13 * headSize; front = 0.14 * headSize; back = front }
         back = min(back, 1.2 * halfWidth)
+        // A round head goes on a little above the last slice that is this wide.
+        let wide = reach.filter { $0.value.min() > 0.07 * headSize }.keys.max() ?? 0
+        top = max(Float(wide + 1) * slice + 0.012 * headSize, 1.3 * height)
     }
 }
 

@@ -20,6 +20,12 @@ final class NewsDesk {
     @ObservationIgnored private var rounds: Task<Void, Never>?
     /// Called with what is new, whenever anything changes.
     @ObservationIgnored var onChange: (_ new: [Notice]) -> Void = { _ in }
+    /// Called when the user wants to work again after a break.
+    @ObservationIgnored var onBackToWork: () -> Void = {}
+    /// Called when they go to a meeting.
+    @ObservationIgnored var onJoin: (_ id: String) -> Void = { _ in }
+    /// Holds back whatever can wait.
+    @ObservationIgnored private var isFocusing = false
     private static var now: Double { ProcessInfo.processInfo.systemUptime }
 
     init(hooks: [AssistantHooks] = Assistant.allCases.map { AssistantHooks($0) }, inbox: URL = AssistantHooks.inbox) {
@@ -142,14 +148,31 @@ final class NewsDesk {
         refresh()
     }
 
+    /// Something Dancify noticed by itself.
+    func say(_ notice: Notice) {
+        log.hear(notice, at: Self.now)
+        refresh()
+    }
+
+    /// While the user focuses, messages wait. `notice` is what there is to say about it.
+    func focus(_ on: Bool, saying notice: Notice?) {
+        isFocusing = on
+        log.dismiss("focus")
+        if let notice { log.hear(notice, at: Self.now) }
+        refresh()
+    }
+
     func dismiss(_ notice: Notice) {
         log.dismiss(notice.id)
         refresh()
     }
 
-    /// Back to wherever the session is running, or to the app.
+    /// Back to wherever the session is running, to the app, or to the call.
     func open(_ notice: Notice) {
         dismiss(notice)
+        if case .breakOver = notice.reason { return onBackToWork() }
+        if case .meeting = notice.reason { onJoin(notice.id) }
+        if let link = notice.link { NSWorkspace.shared.open(link); return }
         guard let id = notice.app, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
         NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
     }
@@ -157,16 +180,16 @@ final class NewsDesk {
     private func refresh() {
         let now = Self.now
         let idle = CGEventType(rawValue: ~0).map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0
-        log.tidy(at: now, isAway: idle > 60)
+        log.tidy(at: now, isAway: idle > 60, isFocusing: isFocusing)
         let waiting = inbox.appending(path: "waiting"), fm = FileManager.default
         if watch != nil, log.isWaiting != fm.fileExists(atPath: waiting.path) {
             if log.isWaiting { fm.createFile(atPath: waiting.path, contents: nil) } else { try? fm.removeItem(at: waiting) }
         }
-        let old = notices, next = log.notices(at: now)
+        let old = notices, next = log.notices(at: now, isFocusing: isFocusing)
         if next != old {
             notices = next
             let new = next.filter { n in !old.contains { $0.id == n.id && $0.reason == n.reason } }
-            if hasSound, let first = new.first { NSSound(named: first.isAsking ? "Ping" : "Glass")?.play() }
+            if hasSound, let first = new.first { NSSound(named: first.isUrgent ? "Ping" : "Glass")?.play() }
             onChange(new)
         }
         alarm?.invalidate()

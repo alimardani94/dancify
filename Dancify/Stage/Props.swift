@@ -138,3 +138,52 @@ final class Bandage {
         return node
     }
 }
+
+/// Hats for special days. They sit on top of whatever hair, ears or helmet there is.
+@MainActor
+final class HatBox {
+    private let root: SCNNode
+    private var nodes: [Hat: SCNNode] = [:]
+
+    init(in root: SCNNode) { self.root = root }
+
+    func place(_ hat: Hat?, on body: Skeleton, brow: Brow, solved s: SolvedPose) {
+        for (kind, node) in nodes where kind != hat && !node.isHidden { node.isHidden = true }
+        guard let hat else { return }
+        let node = nodes[hat] ?? make(hat), turn = s.rotation[Joint.head.rawValue]
+        node.isHidden = false
+        // Far enough down for a round head to fill the brim.
+        node.simdPosition = s[.head] + turn.act(V3(0.012 * body.headSize, brow.top - (hat == .santa ? 0.045 : 0.022) * body.headSize, -0.005))
+        node.simdOrientation = turn * .turn(pitch: -6, roll: -9)
+        node.simdScale = V3(repeating: body.headSize)
+    }
+
+    private func make(_ hat: Hat) -> SCNNode {
+        let node = SCNNode()
+        func add(_ shape: SCNGeometry, _ colour: UInt32, at: V3, turned: Quat = .identity) {
+            shape.materials = [CharacterRig.material(Finish(colour, roughness: 0.85))]
+            let n = SCNNode(geometry: shape)
+            n.simdPosition = at
+            n.simdOrientation = turned
+            node.addChildNode(n)
+        }
+        switch hat {
+        case .santa:
+            add(SCNTorus(ringRadius: 0.098, pipeRadius: 0.026), 0xFAF7F0, at: V3(0, 0.012, 0))
+            add(SCNCone(topRadius: 0.052, bottomRadius: 0.102, height: 0.110), 0xD42A34, at: V3(0, 0.065, 0))
+            // The tip flops over to the side.
+            add(SCNSphere(radius: 0.052), 0xD42A34, at: V3(0, 0.120, 0))
+            add(SCNCone(topRadius: 0.016, bottomRadius: 0.051, height: 0.130), 0xD42A34, at: V3(-0.060, 0.128, 0), turned: .turn(roll: 100))
+            add(SCNSphere(radius: 0.030), 0xFAF7F0, at: V3(-0.132, 0.112, 0))
+        case .party:
+            add(SCNCone(topRadius: 0.004, bottomRadius: 0.074, height: 0.190), 0x7C3AED, at: V3(0, 0.095, 0))
+            for (y, r, colour) in [(0.045, 0.058, 0xFFC93C), (0.100, 0.037, 0xFF5C8A)] as [(Float, CGFloat, UInt32)] {
+                add(SCNTorus(ringRadius: r, pipeRadius: 0.007), colour, at: V3(0, y, 0))
+            }
+            add(SCNSphere(radius: 0.022), 0xFFC93C, at: V3(0, 0.195, 0))
+        }
+        root.addChildNode(node)
+        nodes[hat] = node
+        return node
+    }
+}
