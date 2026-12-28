@@ -165,6 +165,7 @@ enum SkinBuilder {
         }
         for n in found.spine { add(n, reach: 0.45) }
         for j in Joint.allCases { if let n = found.joints[j] { add(n, reach: 0.45) } }
+        for n in found.collars.values { add(n, reach: 0.30) }
         for hand in [Joint.handL, .handR] {
             found.joints[hand]?.enumerateChildNodes { n, _ in
                 let name = ModelRig.plainName(n.name ?? "")
@@ -172,7 +173,7 @@ enum SkinBuilder {
             }
         }
         for foot in [Joint.footL, .footR] { if let toes = ModelRig.toes(of: found.joints[foot]!) { add(toes, reach: 0.25) } }
-        // Everything between and beyond (collarbones, twist bones, jaw) goes along with the bone it hangs from.
+        // Everything between and beyond (twist bones, jaw) goes along with the bone it hangs from.
         func visit(_ n: SCNNode, _ mine: Int, _ from: V3?) {
             let me = owner[ObjectIdentifier(n)] ?? mine, here = point(n)
             let children = n.childNodes.filter { $0.geometry == nil && !$0.childNodes.contains { $0.geometry != nil } }
@@ -190,6 +191,13 @@ enum SkinBuilder {
             }
         }
         visit(found.joints[.hips]!, owner[ObjectIdentifier(found.joints[.hips]!)]!, nil)
+        // A chest is wide, and its bones all run down the middle. Without ribs, its sides would be nearer to the
+        // upper arms, and go up with them like wings.
+        let left = point(found.joints[.armL]!), right = point(found.joints[.armR]!), middle = (left + right) / 2, wide = (left - right) * 0.3
+        for (i, n) in found.spine.enumerated() {
+            let here = point(n), isTop = i == found.spine.count - 1, next = isTop ? here + (middle - here) * 0.6 : point(found.spine[i + 1])
+            for side in [wide, -wide] { out[owner[ObjectIdentifier(n)]!].lines.append((here + side, next + side)) }
+        }
         return out.filter { !$0.lines.isEmpty }
     }
 

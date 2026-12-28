@@ -154,7 +154,9 @@ struct Choreographer: Sendable {
         // So is a routine, but dancing in sync everybody has to change at the same time.
         // Once it is over they wait for a fresh cue: taking up one from halfway through would mean changing twice in a row.
         let end = current.origin + current.move.routine
-        let isMidRoutine = !inSync && cue != nil && current.dance == nil && current.move.routine > 0 && !new.isDrop && beat >= current.origin && (beat < end - 0.01 || new.start < end - 4)
+        // Big ones that can be left on any phrase don't go on into a breakdown.
+        let isTooMuch = !current.move.isAllOrNothing && new.feel.intensity < 0.4
+        let isMidRoutine = !inSync && !isTooMuch && cue != nil && current.dance == nil && current.move.routine > 0 && !new.isDrop && beat >= current.origin && (beat < end - 0.01 || new.start < end - 4)
         if new.index != cue && !isMidDance && !isMidRoutine || skipDue {
             let isFirst = cue == nil, isSkip = skipDue
             cue = new.index

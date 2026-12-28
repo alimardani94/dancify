@@ -46,6 +46,8 @@ struct Proportions: Sendable {
 struct SolvedPose: Sendable {
     var position = [V3](repeating: .zero, count: Joint.allCases.count)
     var rotation = [Quat](repeating: .identity, count: Joint.allCases.count)
+    /// How the left and the right collarbone are turned.
+    var collars = [Quat](repeating: .identity, count: 2)
 
     subscript(_ joint: Joint) -> V3 { position[joint.rawValue] }
 
@@ -77,6 +79,10 @@ struct Skeleton: Sendable {
     var hip: V3
     /// How far the shoulders rise when the arms go overhead.
     var shrug: Float
+    /// Where the left collarbone starts, from the chest, in bodies that have one. It turns, and takes the shoulder up.
+    var collar: V3?
+    /// How far a collarbone turns when the arm goes straight up.
+    private static let collarLift: Float = 26 * .pi / 180
     /// Sizes used for clicking on the body and placing things around the head.
     var headSize: Float
     var limbSize: Float
@@ -103,7 +109,7 @@ struct Skeleton: Sendable {
     }
 
     /// Measures a body from its joints, standing upright and facing +Z with the floor at 0.
-    init(measuring at: [Joint: V3]) {
+    init(measuring at: [Joint: V3], collars: [Joint: V3] = [:]) {
         func p(_ j: Joint) -> V3 { at[j] ?? .zero }
         func length(_ a: (Joint, Joint), _ b: (Joint, Joint)) -> Float { (distance(p(a.0), p(b.0)) + distance(p(a.1), p(b.1))) / 2 }
         ankle = (p(.footL).y + p(.footR).y) / 2
@@ -119,6 +125,11 @@ struct Skeleton: Sendable {
         shoulder = ((p(.armL) - p(.chest)) + (p(.armR) - p(.chest)) * mirror) / 2
         hip = ((p(.legL) - p(.hips)) + (p(.legR) - p(.hips)) * mirror) / 2
         shrug = 0
+        if let l = collars[.armL], let r = collars[.armR] {
+            let start = ((l - p(.chest)) + (r - p(.chest)) * mirror) / 2
+            // One that ends where it starts has nothing to turn.
+            if shoulder.x - start.x > 0.04, distance(shoulder, start) < 0.35 { collar = start }
+        }
         headSize = 0.8
         limbSize = 1.1
         bellySize = 1.1
@@ -160,11 +171,22 @@ struct Skeleton: Sendable {
             let mirror = V3(side, 1, 1)
             // Shoulders rise a little as the arms go overhead.
             let lift = V3(0, shrug * max(0, target.hand.y), 0)
-            let shoulder = chestPos + chestRot.act(self.shoulder * mirror + lift)
+            var shoulder = chestPos + chestRot.act(self.shoulder * mirror + lift)
             let reach = upperArm + foreArm
-            var goal = shoulder + chestRot.act(target.hand * mirror * reach)
-            goal.y += (0.045 * scale - goal.y) * pose.palms
-            if grip.amount > 0 { goal = mix(goal, hold(pose.pole, at: grip.height * scale, from: shoulder, scale), t: grip.amount) }
+            func aim() -> V3 {
+                var goal = shoulder + chestRot.act(target.hand * mirror * reach)
+                goal.y += (0.045 * scale - goal.y) * pose.palms
+                return grip.amount > 0 ? mix(goal, hold(pose.pole, at: grip.height * scale, from: shoulder, scale), t: grip.amount) : goal
+            }
+            var goal = aim(), collarRot = chestRot
+            if let collar {
+                // Starts well below the horizontal, the way shoulders do.
+                let up = chestRot.inverse.act(goal - shoulder).y / reach
+                collarRot = (chestRot * Quat(angle: side * Self.collarLift * smooth((up + 0.35) / 1.3), axis: V3(0, 0, 1))).normalized
+                shoulder = chestPos + chestRot.act(collar * mirror) + collarRot.act((self.shoulder - collar) * mirror)
+                goal = aim()
+            }
+            out.collars[side > 0 ? 0 : 1] = collarRot
             let pole = chestRot.act(target.elbow * mirror)
             let ik = Self.twoBone(from: shoulder, to: goal, a: upperArm, b: foreArm, pole: pole)
             let upperRot = Self.limbRotation(from: shoulder, to: ik.mid, front: -ik.bend)

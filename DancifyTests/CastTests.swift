@@ -66,6 +66,28 @@ import simd
         #expect(count > 100 && furthest < 0.28, "\(id): \(count) points up to \(furthest) m from the wrist")
     }
 
+    /// Arms go up, shoulders with them, and the ribs stay where they are.
+    @Test(arguments: CharacterSpec.realistic.map(\.id))
+    func armpitsDoNotStretch(id: String) async throws {
+        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
+        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
+        var spine: [SCNNode] = []
+        for n in sequence(first: joints[.chest]!, next: \.parent) { spine.append(n); if n === joints[.hips]! { break } }
+        func pose(_ arm: ArmTarget) -> (points: [V3], isTrunk: [Bool], shoulders: [Float]) {
+            var p = Pose.standing, points: [V3] = [], isTrunk: [Bool] = []
+            p.armL = arm; p.armR = arm
+            rig.apply(p, expression: .neutral, squash: 0, dt: 0)
+            skin(rig.root) { at, bone in points.append(at); isTrunk.append(spine.contains { $0 === bone }) }
+            // What is measured is where the model's own bones are, not where they should be.
+            return (points, isTrunk, [Joint.armL, .armR].map { rig.root.simdConvertPosition(.zero, from: joints[$0]!).y })
+        }
+        let down = pose(ArmTarget(0.35, -0.9, 0.1)), up = pose(ArmTarget(0.35, 0.9, 0.1)), armpit = down.shoulders[0] - 0.14
+        for (low, high) in zip(down.shoulders, up.shoulders) { #expect(high - low > 0.03 && high - low < 0.09, "\(id): shoulder up by \(high - low) m") }
+        var worst: Float = 0, count = 0
+        for i in down.points.indices where down.isTrunk[i] && down.points[i].y < armpit { worst = max(worst, distance(down.points[i], up.points[i])); count += 1 }
+        #expect(count > 500 && worst < 0.03, "\(id): of \(count) points on the trunk one moves \(worst) m")
+    }
+
     /// Whoever was drawn before, everybody can be seen, hair included.
     @Test func everyoneShowsUpInAnyOrder() async throws {
         for id in ["cast-officer", "cast-elara", "cast-elara", "cast-officer", "cast-officer", "cast-elara"] {

@@ -36,6 +36,8 @@ final class ModelRig: Rig {
         case joint(Joint, offset: Quat)
         /// Extra spine bones bend part of the way between lower spine and chest.
         case between(Float, offset: Quat)
+        /// Lifts the shoulder as the arm goes up: 0 is the left one, 1 the right one.
+        case collar(Int, offset: Quat)
     }
     private struct Bone {
         let node: SCNNode
@@ -72,7 +74,9 @@ final class ModelRig: Rig {
         // Measure the body as it now stands.
         var rest: [Joint: V3] = [:]
         for (joint, node) in found.joints { rest[joint] = Self.position(node, in: root) }
-        var measured = Skeleton(measuring: rest)
+        var collars: [Joint: V3] = [:]
+        for (arm, node) in found.collars { collars[arm] = Self.position(node, in: root) }
+        var measured = Skeleton(measuring: rest, collars: collars)
         let level = Self.levelFeet(found, rest: rest, skinned: skinned, root: root)
         if let ankle = level.ankle { measured.ankle = ankle }
         guard [measured.thigh, measured.shin, measured.upperArm, measured.foreArm].allSatisfy({ $0.isFinite && $0 > 0.05 && $0 < 1 })
@@ -87,7 +91,7 @@ final class ModelRig: Rig {
 
         loose = LooseParts(content: content, joints: found.joints, rest: rest, headSize: measured.headSize, skinned: skinned, root: root)
         Self.relaxFingers(found, root: root)
-        bones = Self.drives(content: content, found: found, rest: rest, level: level.turns, root: root)
+        bones = Self.drives(content: content, found: found, skeleton: measured, rest: rest, level: level.turns, root: root)
         skinned.forEach(Self.prepareMaterials)
         root.addChildNode(stars.node)
         apply(.standing, expression: .neutral, squash: 0, dt: 0)
@@ -102,6 +106,7 @@ final class ModelRig: Rig {
             switch bone.drive {
             case let .rest(local): world[i] = parent * local
             case let .joint(joint, offset): world[i] = solved.rotation[joint.rawValue] * offset
+            case let .collar(side, offset): world[i] = solved.collars[side] * offset
             case let .between(t, offset): world[i] = simd_slerp(lower, upper, t) * offset
             }
             bone.node.simdOrientation = (parent.inverse * world[i]).normalized
@@ -120,6 +125,8 @@ final class ModelRig: Rig {
         var joints: [Joint: SCNNode] = [:]
         /// Spine bones from the one above the hips up to the chest.
         var spine: [SCNNode] = []
+        /// The collarbone each arm hangs from, for skeletons that have them on both sides.
+        var collars: [Joint: SCNNode] = [:]
     }
 
     nonisolated private static let names: [Joint: [String]] = [
@@ -181,6 +188,10 @@ final class ModelRig: Rig {
         found.joints[.chest] = high
         let missing = Joint.allCases.filter { found.joints[$0] == nil }
         guard missing.isEmpty else { throw Failure.missingBones(missing.map { "\($0)" }) }
+        for arm in [Joint.armL, .armR] {
+            if let collar = line(found.joints[arm]!).dropFirst().first(where: { $0.parent === high }) { found.collars[arm] = collar }
+        }
+        if found.collars.count < 2 || found.collars[.armL] === found.collars[.armR] { found.collars = [:] }
         return found
     }
 
@@ -331,7 +342,7 @@ final class ModelRig: Rig {
         return (turns, ankles.reduce(0, +) / Float(ankles.count))
     }
 
-    private static func drives(content: SCNNode, found: Found, rest: [Joint: V3], level: [Joint: Quat], root: SCNNode) -> [Bone] {
+    private static func drives(content: SCNNode, found: Found, skeleton: Skeleton, rest: [Joint: V3], level: [Joint: Quat], root: SCNNode) -> [Bone] {
         var wanted: [ObjectIdentifier: (SCNNode) -> Drive] = [:]
         func limb(_ a: Joint, _ b: Joint) -> Quat { Skeleton.limbRotation(from: rest[a]!, to: rest[b]!, front: V3(0, 0, 1)) }
         // How the pose system would describe each bone in the model's rest position.
@@ -343,6 +354,9 @@ final class ModelRig: Rig {
         for (i, node) in found.spine.enumerated() {
             let t = found.spine.count > 1 ? Float(i) / Float(found.spine.count - 1) : 1
             wanted[ObjectIdentifier(node)] = { .between(t, offset: rotation($0, in: root)) }
+        }
+        for (side, arm) in [Joint.armL, .armR].enumerated() {
+            if skeleton.collar != nil, let node = found.collars[arm] { wanted[ObjectIdentifier(node)] = { .collar(side, offset: rotation($0, in: root)) } }
         }
         for (joint, node) in found.joints where joint != .spine && joint != .chest {
             if joint == .neck, node === found.joints[.head] { continue }

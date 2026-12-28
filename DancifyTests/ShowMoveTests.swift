@@ -133,6 +133,19 @@ import simd
         #expect(moves[8..<40].allSatisfy { $0 == move } && moves[40] != move)
     }
 
+    /// The splits can be left halfway when the music calms down; nobody lets go of a pole for that.
+    @Test(arguments: [Move.splits, .poleDance])
+    func aBreakdownEndsTheSplits(move: Move) {
+        var c = Choreographer(signature: .groove, seed: 3), moves: [Move] = []
+        for i in 0..<32 {
+            if i == 8 { c.perform(move) }
+            let cue = Cue(index: i / 8, start: Double(i / 8 * 8), feel: MusicFeel(intensity: i < 16 ? 0.9 : 0.15))
+            _ = c.pose(beat: Double(i), cue: cue, feel: cue.feel, inSync: false)
+            moves.append(c.move)
+        }
+        #expect(moves[8..<16].allSatisfy { $0 == move } && moves[16..<24].allSatisfy { ($0 == move) == (move == .poleDance) }, "\(moves)")
+    }
+
     /// Nobody's hand or foot is cut off at the edge of the window, whichever way they face.
     @Test func showMovesStayInThePicture() {
         let camera = StageCamera(side: 260)
