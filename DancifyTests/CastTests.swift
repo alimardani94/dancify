@@ -8,8 +8,8 @@ import simd
 @MainActor
 @Suite struct CastTests {
     /// Where every point of the model's skin is right now.
-    private func skin(_ root: SCNNode, _ use: (_ point: V3, _ bone: SCNNode) -> Void) {
-        for node in root.childNodes(passingTest: { n, _ in n.skinner != nil }) {
+    private func skin(_ root: SCNNode, of isWanted: (SCNNode) -> Bool = { _ in true }, _ use: (_ point: V3, _ bone: SCNNode) -> Void) {
+        for node in root.childNodes(passingTest: { n, _ in n.skinner != nil }) where isWanted(node) {
             guard let s = node.skinner, let shape = (node.geometry ?? s.baseGeometry).flatMap({ MeshShape($0, place: matrix_identity_float4x4) }) else { continue }
             let places = zip(s.bones, s.boneInverseBindTransforms!).map { bone, inverse in
                 root.simdConvertTransform(matrix_identity_float4x4, from: bone) * simd_float4x4(inverse.scnMatrix4Value) * simd_float4x4(s.baseGeometryBindTransform)
@@ -86,6 +86,52 @@ import simd
         var worst: Float = 0, count = 0
         for i in down.points.indices where down.isTrunk[i] && down.points[i].y < armpit { worst = max(worst, distance(down.points[i], up.points[i])); count += 1 }
         #expect(count > 500 && worst < 0.03, "\(id): of \(count) points on the trunk one moves \(worst) m")
+    }
+
+    /// Looking down moves the chin, not the skin inside the collar: that would come out through it.
+    @Test func theNeckStaysInItsCollar() async throws {
+        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-officer" })?.look else { Issue.record("not a model"); return }
+        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+        func has(_ names: Set<String>) -> (SCNNode) -> Bool { { n in n.geometry?.materials.contains { names.contains($0.name ?? "") } ?? false } }
+        // The turtleneck.
+        let isShirt = has(["default.002"]), isBody = has(["Body", "Face", "Head"])
+        // Only what is still drawn counts.
+        var drawn: [Bool] = []
+        for node in rig.root.childNodes(passingTest: { n, _ in n.skinner != nil }) where isBody(node) {
+            let geometry = try #require(node.geometry), shape = try #require(MeshShape(geometry, place: matrix_identity_float4x4)), used = Set(shape.triangles.flatMap { [$0.x, $0.y, $0.z] })
+            drawn += shape.points.indices.map { used.contains(Int32($0)) }
+        }
+        func pose(_ down: Float) -> (body: [V3], shirt: [V3]) {
+            var p = Pose.standing, body: [V3] = [], shirt: [V3] = []
+            p.neck = .turn(pitch: down * 0.4); p.head = .turn(pitch: down * 0.6)
+            rig.apply(p, expression: .neutral, squash: 0, dt: 0)
+            skin(rig.root, of: isBody) { at, _ in body.append(at) }
+            skin(rig.root, of: isShirt) { at, _ in shirt.append(at) }
+            return (body, shirt)
+        }
+        let ahead = pose(0), middle = rig.solved[.neck], down = pose(30)
+        let collar = try #require(rig.root.childNodes(passingTest: { n, _ in n.skinner != nil && isShirt(n) }).first?.geometry)
+        let cloth = try #require(MeshShape(collar, place: matrix_identity_float4x4)).triangles.map { SIMD3<Int>(Int($0.x), Int($0.y), Int($0.z)) }
+        #expect(drawn.count == ahead.body.count)
+        /// How far a point is outside a bit of cloth, if it is in front of or behind it at all.
+        func out(_ p: V3, _ t: SIMD3<Int>, _ shirt: [V3], _ sign: Float) -> (far: Float, isBeside: Bool) {
+            let a = shirt[t.x], u = shirt[t.y] - a, v = shirt[t.z] - a, n = cross(u, v), l = length_squared(n)
+            guard l > 0 else { return (0, true) }
+            let y = dot(cross(u, p - a), n) / l, x = dot(cross(p - a, v), n) / l
+            return (dot(p - a, n) / l.squareRoot() * sign, x < 0 || y < 0 || x + y > 1)
+        }
+        var worst: Float = -1, count = 0
+        for i in ahead.body.indices where drawn[i] && distance(ahead.body[i], middle) < 0.15 {
+            var best: (far: Float, cloth: SIMD3<Int>, sign: Float)?
+            for t in cloth {
+                let a = ahead.shirt[t.x], away = a - middle, sign: Float = dot(cross(ahead.shirt[t.y] - a, ahead.shirt[t.z] - a), V3(away.x, 0, away.z)) < 0 ? -1 : 1
+                let (far, isBeside) = out(ahead.body[i], t, ahead.shirt, sign)
+                if !isBeside, far < -0.001, far > -0.03, far > best?.far ?? -1 { best = (far, t, sign) }
+            }
+            guard let best else { continue }
+            worst = max(worst, out(down.body[i], best.cloth, down.shirt, best.sign).far); count += 1
+        }
+        #expect(count > 20 && worst < 0.002, "of \(count) points under the collar one comes \(worst) m out of it")
     }
 
     /// Whoever was drawn before, everybody can be seen, hair included.

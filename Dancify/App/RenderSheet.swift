@@ -470,15 +470,29 @@ enum RenderSheet {
                 close.append(Snapshot.render(stage, side: 1000))
             }
             save(close, columns: 4, side: 640, to: png.deletingPathExtension().appendingPathExtension("close.png"), zoom: 1.35)
-            // The face and hair from close by.
+            // The face and hair from close by, then the neck while the head goes down and up.
+            func closeUp(_ pose: Pose, _ part: NSRect) -> NSImage {
+                stage.update(pose, expression: .neutral, squash: 0, height: 0, dt: 0)
+                let whole = Snapshot.render(stage, side: 4000)
+                return NSImage(size: part.size, flipped: false) { whole.draw(in: $0, from: part.applying(CGAffineTransform(scaleX: whole.size.width / 4000, y: whole.size.height / 4000)), operation: .copy, fraction: 1); return true }
+            }
             let faces = [Float(0), 40, 90, 180].map { turn -> NSImage in
                 var pose = Pose.standing
                 pose.spin = turn
-                stage.update(pose, expression: .neutral, squash: 0, height: 0, dt: 0)
-                let whole = Snapshot.render(stage, side: 4000), part = NSRect(x: 1650, y: 2300, width: 700, height: 700)
-                return NSImage(size: part.size, flipped: false) { whole.draw(in: $0, from: part.applying(CGAffineTransform(scaleX: whole.size.width / 4000, y: whole.size.height / 4000)), operation: .copy, fraction: 1); return true }
+                return closeUp(pose, NSRect(x: 1650, y: 2300, width: 700, height: 700))
             }
             save(faces, columns: 4, side: 700, to: png.deletingPathExtension().appendingPathExtension("face.png"))
+            var necks: [NSImage] = []
+            for down in [Float(-15), 0, 20, 35] {
+                for turn in [Float(0), 40, 90, 180, 300] {
+                    var pose = Pose.standing
+                    pose.spin = turn
+                    pose.neck = .turn(pitch: down * 0.4)
+                    pose.head = .turn(pitch: down * 0.6)
+                    necks.append(closeUp(pose, NSRect(x: 1750, y: 2250, width: 500, height: 500)))
+                }
+            }
+            save(necks, columns: 5, side: 500, to: png.deletingPathExtension().appendingPathExtension("neck.png"))
             // Clicked on the head, a hand, the middle and a foot; then carried about by the chest.
             var touches: [NSImage] = []
             for joint in [Joint.head, .handL, .chest, .footR] {

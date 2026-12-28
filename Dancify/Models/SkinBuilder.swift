@@ -139,7 +139,7 @@ enum SkinBuilder {
         }
         let pieces = MeshShape.pieces(shapes)
         holdTogether(shapes, pieces, &indices, &weights, metre: metre)
-        hideCovered(holders, shapes, pieces, indices, weights, bones.map(\.node), found, up: point(found.joints[.head]!) - neck, metre: metre)
+        fitUnderClothes(holders, shapes, pieces, &indices, &weights, bones.map(\.node), found, up: point(found.joints[.head]!) - neck, metre: metre)
 
         for (n, holder) in holders.enumerated() {
             let here = place(holder), w = weights[n], b = indices[n]
@@ -258,9 +258,10 @@ enum SkinBuilder {
     // MARK: Skin under clothes
 
     /// Takes away the skin that clothes cover, so it can't poke through them when the body bends.
-    /// Skin near an opening, like a cuff or a collar, stays; so do the hands and the head.
-    private static func hideCovered(_ holders: [SCNNode], _ shapes: [MeshShape], _ pieces: [Int32], _ indices: [[SIMD4<UInt16>]], _ weights: [[SIMD4<Float>]],
-                                    _ bones: [SCNNode], _ found: ModelRig.Found, up: V3, metre: Float) {
+    /// Skin near an opening, like a cuff or a collar, stays; so do the hands and the head. What stays under
+    /// cloth moves the way the cloth does, or a neck would come out through its collar when the head goes down.
+    private static func fitUnderClothes(_ holders: [SCNNode], _ shapes: [MeshShape], _ pieces: [Int32], _ indices: inout [[SIMD4<UInt16>]], _ weights: inout [[SIMD4<Float>]],
+                                        _ bones: [SCNNode], _ found: ModelRig.Found, up: V3, metre: Float) {
         let head = found.joints[.head]!, hands = [found.joints[.handL]!, found.joints[.handR]!]
         func isIn(_ n: SCNNode, _ top: SCNNode) -> Bool { sequence(first: n, next: \.parent).contains { $0 === top } }
         let onHand = bones.map { b in hands.contains { isIn(b, $0) } }, onHead = bones.map { isIn($0, head) }
@@ -285,7 +286,7 @@ enum SkinBuilder {
 
         let cell = 0.03 * metre
         func bin(_ p: V3) -> SIMD3<Int32> { SIMD3<Int32>((p / cell).rounded(.down)) }
-        var bins: [SIMD3<Int32>: [Int32]] = [:], cloth: [(a: V3, u: V3, v: V3)] = []
+        var bins: [SIMD3<Int32>: [Int32]] = [:], cloth: [(a: V3, u: V3, v: V3, corners: SIMD3<Int32>)] = []
         var at = 0
         let seams = MeshShape.welded(shapes)
         var normal = [V3](repeating: .zero, count: points.count), skin: [SIMD3<Int32>] = []
@@ -300,29 +301,48 @@ enum SkinBuilder {
                 } else if isSolid, clothes.contains(piece) {
                     let b0 = bin(simd_min(a, simd_min(a + u, a + v))), b1 = bin(simd_max(a, simd_max(a + u, a + v)))
                     for x in b0.x...b1.x { for y in b0.y...b1.y { for z in b0.z...b1.z { bins[SIMD3(x, y, z), default: []].append(Int32(cloth.count)) } } }
-                    cloth.append((a, u, v))
+                    cloth.append((a, u, v, t &+ Int32(at)))
                 }
             }
             at += s.points.count
         }
-        /// Whether cloth lies just outside this point of the skin, or a little inside it already.
-        func isCovered(_ p: V3, _ n: V3) -> Bool {
+        /// The nearest cloth just outside this point of the skin, or a little inside it already: how far it is, and where on it.
+        func cover(_ p: V3, _ n: V3, isAlong: Bool) -> (far: Float, cloth: Int, x: Float, y: Float)? {
             let from = p - n * 0.012 * metre, reach = 0.075 * metre
-            var seen = Set<Int32>()
+            var seen = Set<Int32>(), best: (far: Float, cloth: Int, x: Float, y: Float)?
             for step in 0...5 {
                 for t in bins[bin(from + n * reach * Float(step) / 5)] ?? [] where seen.insert(t).inserted {
-                    let (a, u, v) = cloth[Int(t)], h = cross(n, v), d = dot(u, h)
+                    let (a, u, v, _) = cloth[Int(t)], h = cross(n, v), d = dot(u, h)
                     guard abs(d) > 1e-12 else { continue }
                     let s = from - a, x = dot(s, h) / d, q = cross(s, u), y = dot(n, q) / d, far = dot(v, q) / d
-                    if x >= -0.02, y >= -0.02, x + y <= 1.02, far >= 0, far <= reach { return true }
+                    guard x >= -0.02, y >= -0.02, x + y <= 1.02, far >= 0, far <= reach, far < best?.far ?? .infinity else { continue }
+                    // A chin has a collar below it, but isn't in it.
+                    if isAlong { let c = cross(u, v), l = length(c); guard l > 0, abs(dot(c, n)) > 0.5 * l else { continue } }
+                    best = (far, Int(t), x, y)
                 }
             }
-            return false
+            return best
         }
-        var covered = [Bool](repeating: false, count: points.count)
-        for i in points.indices where pieces[i] == body && seams[i] == Int32(i) && !onHand[main[i]] && !onHead[main[i]] {
+        var covered = [Bool](repeating: false, count: points.count), tucked: [Int32: [Int: Float]] = [:]
+        let allIndices = Array(indices.joined()), allWeights = Array(weights.joined())
+        func pulls(_ i: Int) -> [Int: Float] {
+            var out: [Int: Float] = [:]
+            for k in 0..<4 where allWeights[i][k] > 0 { out[Int(allIndices[i][k]), default: 0] += allWeights[i][k] }
+            return out
+        }
+        func mixed(_ parts: [([Int: Float], Float)]) -> [Int: Float] {
+            var out: [Int: Float] = [:]
+            for (pull, share) in parts { for (bone, w) in pull { out[bone, default: 0] += w * share } }
+            return out
+        }
+        for i in points.indices where pieces[i] == body && seams[i] == Int32(i) && !onHand[main[i]] {
             let l = length(normal[i])
-            if l > 0 { covered[i] = isCovered(points[i], normal[i] / l) }
+            guard l > 0 else { continue }
+            if !onHead[main[i]] { covered[i] = cover(points[i], normal[i] / l, isAlong: false) != nil }
+            if let c = cover(points[i], normal[i] / l, isAlong: true), c.far < 0.042 * metre {
+                let at = cloth[c.cloth].corners, x = min(max(c.x, 0), 1), y = min(max(c.y, 0), 1 - x)
+                tucked[Int32(i)] = mixed([(pulls(Int(at.x)), 1 - x - y), (pulls(Int(at.y)), x), (pulls(Int(at.z)), y)])
+            }
         }
         // Folds can hide the cloth from a few points in the middle of a covered area. Such small gaps count as covered.
         var link = points.indices.map { Int32($0) }
@@ -342,6 +362,36 @@ enum SkinBuilder {
         // Keep a border, for looking up a sleeve.
         var hidden = covered
         for t in skin where !(covered[Int(t.x)] && covered[Int(t.y)] && covered[Int(t.z)]) { for k in 0..<3 { hidden[Int(t[k])] = false } }
+
+        // Skin just outside an opening goes along less and less.
+        var links: [Int32: Set<Int32>] = [:]
+        for t in skin { for (a, b) in [(t.x, t.y), (t.y, t.z), (t.z, t.x)] where a != b { links[a, default: []].insert(b); links[b, default: []].insert(a) } }
+        let fade = 0.035 * metre
+        var way: [Int32: (far: Float, from: Int32)] = [:], edge = Array(tucked.keys)
+        for i in edge { way[i] = (0, i) }
+        while !edge.isEmpty {
+            var next = Set<Int32>()
+            for i in edge {
+                let (far, from) = way[i]!
+                for o in links[i] ?? [] where !onHand[main[Int(o)]] {
+                    let d = far + distance(points[Int(i)], points[Int(o)])
+                    if d < fade, d < way[o]?.far ?? .infinity { way[o] = (d, from); next.insert(o) }
+                }
+            }
+            edge = Array(next)
+        }
+        at = 0
+        for n in shapes.indices {
+            for i in shapes[n].points.indices {
+                if let (far, from) = way[seams[at]], pieces[at] == body {
+                    let share = 1 - smooth(far / fade), four = mixed([(tucked[from]!, share), (pulls(at), 1 - share)]).sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(4)
+                    var b = SIMD4<UInt16>.zero, w = SIMD4<Float>.zero
+                    for (k, e) in four.enumerated() { b[k] = UInt16(e.key); w[k] = e.value }
+                    indices[n][i] = b; weights[n][i] = w / w.sum()
+                }
+                at += 1
+            }
+        }
 
         at = 0
         for (n, s) in shapes.enumerated() {
