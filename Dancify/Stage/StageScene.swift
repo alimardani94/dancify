@@ -36,6 +36,8 @@ final class StageScene {
     private let shadow = SCNNode()
     private lazy var chair = makeChair()
     private lazy var props = PropBox(in: scene.rootNode)
+    private lazy var pole = makePole()
+    private var poleIsOut = false
     private lazy var bandage = Bandage(in: scene.rootNode)
     private var isBandaged = false
     private lazy var hats = HatBox(in: scene.rootNode)
@@ -114,6 +116,7 @@ final class StageScene {
         place(chair: amount, facing: facing)
         rig.apply(pose, expression: expression, squash: squash, dt: dt)
         let s = rig.solved
+        place(pose.pole)
         props.place(prop, solved: s, size: rig.skeleton.hipHeight / Skeleton.referenceHipHeight, facing: facing)
         if injury != nil || isBandaged { bandage.place(injury, on: rig.skeleton, brow: rig.brow, solved: s); isBandaged = injury != nil }
         // A bandaged head has no room for one.
@@ -140,6 +143,39 @@ final class StageScene {
     func celebrate() { confetti.launch(); isRaining = true }
     /// Clears away what is left of it.
     func calm() { if isRaining { isRaining = confetti.update(Confetti.length) } }
+
+    // MARK: Pole
+
+    /// Grows out of the floor. As high for a small dancer as for a tall one, and never out of the picture.
+    private static let poleHeight: Float = 2.2
+
+    private func place(_ wanted: Pole) {
+        let amount = smooth(wanted.amount)
+        guard amount > 0.02 else {
+            if poleIsOut { pole.isHidden = true; poleIsOut = false }
+            return
+        }
+        poleIsOut = true
+        pole.isHidden = false
+        pole.simdPosition = wanted.spot * (rig.skeleton.hipHeight / Skeleton.referenceHipHeight)
+        let wide = smooth(amount * 3)
+        pole.simdScale = V3(wide, amount, wide)
+    }
+
+    private func makePole() -> SCNNode {
+        let node = SCNNode(), steel = CharacterRig.material(Finish(0xD8DCE4, roughness: 0.22, metalness: 0.9)), base = CharacterRig.material(Finish(0x3A3D46, roughness: 0.5))
+        func add(_ shape: SCNGeometry, _ material: SCNMaterial, y: Float) {
+            shape.materials = [material]
+            let n = SCNNode(geometry: shape)
+            n.simdPosition = V3(0, y, 0)
+            node.addChildNode(n)
+        }
+        add(SCNCylinder(radius: 0.020, height: CGFloat(Self.poleHeight)), steel, y: Self.poleHeight / 2)
+        add(SCNSphere(radius: 0.034), steel, y: Self.poleHeight)
+        add(SCNCylinder(radius: 0.15, height: 0.018), base, y: 0.009)
+        scene.rootNode.addChildNode(node)
+        return node
+    }
 
     // MARK: Chair
 

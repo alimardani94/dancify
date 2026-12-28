@@ -22,6 +22,7 @@ enum Move: String, CaseIterable, Sendable {
     case lindy, suzieQ, shortyGeorge             // Swing
     case hopak, irishStep, sirtaki               // Folk
     case aramandi, tribhanga, chakkar            // Classical Indian
+    case splits, poleDance, poleTricks, hipCircles // Show dancing
 
     /// "salsaTurn" → "Salsa Turn"
     var title: String { rawValue.reduce(into: "") { $0 += $1.isUppercase ? " \($1)" : $0.isEmpty ? $1.uppercased() : String($1) } }
@@ -97,6 +98,10 @@ enum Move: String, CaseIterable, Sendable {
         case .aramandi: return Self.aramandi(b, e)
         case .tribhanga: return Self.tribhanga(b, e)
         case .chakkar: return Self.chakkar(b, e)
+        case .splits: return Self.splits(b, e)
+        case .poleDance: return Self.poleDance(b, e)
+        case .poleTricks: return Self.poleTricks(b, e)
+        case .hipCircles: return Self.hipCircles(b, e)
         }
     }
 

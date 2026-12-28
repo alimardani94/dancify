@@ -69,6 +69,7 @@ struct Ride: Sendable {
         // Moves on the floor make no sense up here; those have the hips low.
         let upright = smooth((p.hipsPosition.y - 0.50) / 0.18), bounce = min(max(p.hipsPosition.y - 0.82, -0.10), 0.02) * busy * upright
         p.palms = 0
+        p.pole = Pole()
         p.hips = .identity
         p.spine = simd_slerp(.identity, p.spine, upright)
         p.chest = simd_slerp(.identity, p.chest, upright)

@@ -199,7 +199,7 @@ private func song(bpm: Double, rate: Double) -> [Float] {
                     }
                 }
                 lastSpeed = speed
-                let isGliding = [.moonwalk, .spin, .salsaTurn, .popTurn, .twist, .shuffle, .runningMan, .merengue, .azonto, .suzieQ, .shortyGeorge, .chakkar, .footwork, .backspin, .handFreeze].contains(sim.move)
+                let isGliding = [.moonwalk, .spin, .salsaTurn, .popTurn, .twist, .shuffle, .runningMan, .merengue, .azonto, .suzieQ, .shortyGeorge, .chakkar, .footwork, .backspin, .handFreeze, .splits].contains(sim.move)
                 if !isGliding {
                     for foot in [Joint.footL, .footR] where s[foot].y < 0.09 && last[foot].y < 0.09 {
                         planted += dt

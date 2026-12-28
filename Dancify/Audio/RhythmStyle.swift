@@ -28,7 +28,7 @@ enum MusicStyle: String, CaseIterable, Sendable {
     /// The dances that belong to it. Pop and Club takes whatever isn't tied to one tradition.
     var moves: [Move] {
         switch self {
-        case .latin: [.salsa, .salsaTurn, .hipSway, .bachata, .merengue, .chaCha, .cumbia, .samba]
+        case .latin: [.salsa, .salsaTurn, .hipSway, .hipCircles, .bachata, .merengue, .chaCha, .cumbia, .samba]
         case .swing: [.lindy, .suzieQ, .shortyGeorge, .charleston, .twist]
         case .breaking: [.toprock, .footwork, .backspin, .handFreeze, .snapStep, .groove]
         case .popping: [.popHits, .lock, .krump, .robot, .popTurn, .moonwalk, .bodyWave]

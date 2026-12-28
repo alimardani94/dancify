@@ -83,11 +83,19 @@ extension Move {
         case .aramandi: MoveCharacter(energy: 0.74, punch: 0.7, tempo: 66...140, style: .indian)
         case .tribhanga: MoveCharacter(energy: 0.26, punch: 0.2, tempo: 56...130, style: .indian)
         case .chakkar: MoveCharacter(energy: 0.60, punch: 0.5, tempo: 72...130, style: .indian)
+        case .splits: MoveCharacter(energy: 0.82, punch: 0.5, tempo: 70...136)
+        case .poleDance: MoveCharacter(energy: 0.56, punch: 0.3, tempo: 60...126)
+        case .poleTricks: MoveCharacter(energy: 0.68, punch: 0.4, tempo: 60...126)
+        case .hipCircles: MoveCharacter(energy: 0.50, punch: 0.4, tempo: 70...130)
         }
     }
 
     /// Snappy moves keep their hard stops; everything else flows.
     var isSnappy: Bool { self == .robot }
+    /// Beats of a routine that is worth seeing to the end; everything else can stop on any phrase.
+    var routine: Double { switch self { case .poleDance, .poleTricks: 32; case .splits: 16; default: 0 } }
+    /// Makes no sense when it is only hinted at: nobody hangs half on a pole.
+    var isAllOrNothing: Bool { self == .poleDance || self == .poleTricks }
 }
 
 /// Picks a move for each stretch of music and steps from one into the next.
@@ -123,6 +131,8 @@ struct Choreographer: Sendable {
     private var turns: Float = 0
     private var skipDue = false
     private var asked: Move?
+    /// Somebody is standing on their shoulders, so nothing upside down.
+    var isCarrying = false { didSet { if isCarrying, !oldValue, current.move.isAllOrNothing { perform(.slowSway) } } }
 
     var move: Move { current.move }
     var dance: RecordedDance? { current.dance }
@@ -141,11 +151,15 @@ struct Choreographer: Sendable {
     mutating func pose(beat: Double, cue new: Cue, feel: MusicFeel, dances: [RecordedDance] = [], inSync: Bool) -> Pose {
         // A recorded dance is performed from start to finish, unless the song takes off.
         let isMidDance = current.dance.map { beat < current.origin + $0.beats(at: current.tempo) - 4 && !new.isDrop && dances.contains($0) } ?? false
-        if new.index != cue && !isMidDance || skipDue {
+        // So is a routine, but dancing in sync everybody has to change at the same time.
+        // Once it is over they wait for a fresh cue: taking up one from halfway through would mean changing twice in a row.
+        let end = current.origin + current.move.routine
+        let isMidRoutine = !inSync && cue != nil && current.dance == nil && current.move.routine > 0 && !new.isDrop && beat >= current.origin && (beat < end - 0.01 || new.start < end - 4)
+        if new.index != cue && !isMidDance && !isMidRoutine || skipDue {
             let isFirst = cue == nil, isSkip = skipDue
             cue = new.index
             skipDue = false
-            let next = asked ?? pick(new, inSync: inSync, isFirst: isFirst)
+            let wanted = asked ?? pick(new, inSync: inSync, isFirst: isFirst), next = isCarrying && wanted.isAllOrNothing ? .slowSway : wanted
             previous = current
             current = Part(move: next, origin: isSkip ? beat.rounded(.down) : new.start,
                            isMirrored: random(new.index, 77, inSync: inSync) > 0.5)
@@ -175,7 +189,7 @@ struct Choreographer: Sendable {
         }
         // In a quiet passage even a big move is only hinted at.
         let hush = 0.45 * smooth((0.38 - energy) / 0.38)
-        if hush > 0, current.move != .slowSway, current.dance == nil {
+        if hush > 0, current.move != .slowSway, !current.move.isAllOrNothing, current.dance == nil {
             var sway = Move.slowSway.pose(beat: beat - current.origin + 64, energy: energy)
             sway.spin = pose.spin
             pose = pose.mixed(sway, hush)

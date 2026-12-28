@@ -85,7 +85,8 @@ struct NaturalMotion: Sendable {
         // The body leans over whichever foot is carrying it.
         let left = p.footL.position, right = p.footR.position
         let lifted = left.y - right.y
-        let carry = smooth(abs(lifted) / 0.12) * 0.30
+        // On a pole the hands carry it.
+        let carry = smooth(abs(lifted) / 0.12) * 0.30 * (1 - max(p.pole.left.amount, p.pole.right.amount))
         let over = lifted > 0 ? right : left
         p.hipsPosition.x += (over.x - p.hipsPosition.x) * carry
         p.hipsPosition.z += (over.z - p.hipsPosition.z) * carry * 0.6

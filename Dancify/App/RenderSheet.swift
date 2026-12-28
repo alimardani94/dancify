@@ -80,6 +80,20 @@ enum RenderSheet {
             }
             return true
         }
+        // `--moves <folder> splits poleDance` draws only those moves, each from beginning to end and by several bodies.
+        if let i = args.firstIndex(of: "--moves"), i + 2 < args.count {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Task {
+                var stages = [0, 1, 9, 15].map { StageScene(CharacterSculptor.build(CharacterSpec.roster[$0])) }
+                for spec in CharacterSpec.realistic { if let stage = try? await AppModel.shared.stage(for: spec) { stages.append(stage) } }
+                for move in args[(i + 2)...].compactMap(Move.init) {
+                    save(stages.flatMap { stage in (0..<32).map { image(stage, move.pose(beat: Double($0) * max(16, move.routine) / 32, energy: 0.8)) } }, columns: 16, side: 200, to: folder.appending(path: "\(move).png"))
+                }
+                NSApp.terminate(nil)
+            }
+            return true
+        }
         guard let i = args.firstIndex(of: "--render-sheet"), i + 1 < args.count else { return false }
         let folder = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

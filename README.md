@@ -12,7 +12,8 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 
 - **Dances to your music.** Listens to the Mac's sound output, so it works with any player. It follows the beat, tempo, drums and mood, and notices drops and quiet passages.
 - **19 dancers.** 17 characters modelled in code, and two realistic people.
-- **67 moves in 15 styles:** pop and club, hip-hop, breakdancing, popping, locking and krump, disco and retro, K-pop, Afrobeats, Latin, swing and Lindy Hop, flamenco, Bollywood, classical Indian, folk, Arabic and Persian.
+- **71 moves in 15 styles:** pop and club, hip-hop, breakdancing, popping, locking and krump, disco and retro, K-pop, Afrobeats, Latin, swing and Lindy Hop, flamenco, Bollywood, classical Indian, folk, Arabic and Persian.
+- **The splits and a pole.** They slide all the way down into the splits, sideways and front to back. Now and then a pole comes up out of the floor for a whole routine: Chair Spin, Fireman Spin, a climb, a Pole Sit, hanging upside down by the knees, and splits on the floor. A second one is mostly upside down: Martini Spin, Straddle Spin, Invert, Outside Leg Hang, Inverted Crucifix, and the Superman.
 - **Recognises rhythms.** It picks out Arabic (maqsum, baladi, saidi), the Persian 6/8, reggaeton and swing by itself, and switches to matching moves. Choose any other style yourself.
 - **Dancers from photos (experimental).** Turn a photo of yourself into a 3D dancer, with your own OpenAI key.
 - **Your own dancers.** Add a rigged 3D person, or a recorded dance for everyone to perform.

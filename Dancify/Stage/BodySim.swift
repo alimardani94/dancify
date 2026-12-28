@@ -460,6 +460,7 @@ struct BodySim: Sendable {
                 target.spine = target.spine * .turn(roll: (-3 * side + 1.5 * purr) * share)
             }
             target.spin += facing
+            target.pole.facing = facing
             if danceAmount > 0.5 { expression = .happy; if errand == nil, defence == nil { returnHome(dt) } } else if errand == nil { expression = .neutral }
             if errand == nil, let injury, injury.isDazed { expression = .dizzy }
             if comfort > 0.5 { expression = .happy }
@@ -581,6 +582,7 @@ struct BodySim: Sendable {
 
     private mutating func dance(_ world: Surroundings, _ dt: Float) -> Pose {
         let beat = world.beat + NaturalMotion.lead * world.bpm / 60
+        if choreographer.isCarrying != isCarrying { choreographer.isCarrying = isCarrying }
         let pose = choreographer.pose(beat: beat, cue: world.cue, feel: world.feel, dances: world.dances, inSync: world.inSync)
         return motion.apply(pose, feel: world.feel, isSnappy: choreographer.move.isSnappy, isRecorded: choreographer.dance != nil, dt)
     }

@@ -95,7 +95,7 @@ private struct Pile {
         pile.run(1.5)
         for move in Move.allCases {
             pile.below.ask(.perform(move), isDancing: true)
-            pile.run(4) { p in
+            pile.run(max(4, move.routine / 2)) { p in
                 if let last { worst = max(worst, simd_distance(last, p.above.position) / p.metre) }
                 last = p.above.position
             }

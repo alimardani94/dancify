@@ -153,9 +153,9 @@ struct Skeleton: Sendable {
         let headPos = neckPos + neckRot.act(head)
         set(.head, headPos, (neckRot * pose.head).normalized)
 
-        for (side, target, arm, fore, hand) in [
-            (Float(1), pose.armL, Joint.armL, Joint.foreL, Joint.handL),
-            (Float(-1), pose.armR, Joint.armR, Joint.foreR, Joint.handR),
+        for (side, target, grip, arm, fore, hand) in [
+            (Float(1), pose.armL, pose.pole.left, Joint.armL, Joint.foreL, Joint.handL),
+            (Float(-1), pose.armR, pose.pole.right, Joint.armR, Joint.foreR, Joint.handR),
         ] {
             let mirror = V3(side, 1, 1)
             // Shoulders rise a little as the arms go overhead.
@@ -164,6 +164,7 @@ struct Skeleton: Sendable {
             let reach = upperArm + foreArm
             var goal = shoulder + chestRot.act(target.hand * mirror * reach)
             goal.y += (0.045 * scale - goal.y) * pose.palms
+            if grip.amount > 0 { goal = mix(goal, hold(pose.pole, at: grip.height * scale, from: shoulder, scale), t: grip.amount) }
             let pole = chestRot.act(target.elbow * mirror)
             let ik = Self.twoBone(from: shoulder, to: goal, a: upperArm, b: foreArm, pole: pole)
             let upperRot = Self.limbRotation(from: shoulder, to: ik.mid, front: -ik.bend)
@@ -182,13 +183,23 @@ struct Skeleton: Sendable {
             ankle.y = self.ankle + (target.position.y - Self.ankleHeight) * scale
             // Knees point between where the hips and the toes face.
             let forward = V3(0, 0, 1)
-            let pole = hipsRot.act(forward + V3(side * 0.12, 0, 0)) + target.rotation.act(forward) * 0.8
+            let pole = hipsRot.act(forward + V3(side * 0.12, 0, 0)) + target.rotation.act(forward) * 0.8 + target.knee
             let ik = Self.twoBone(from: hip, to: ankle, a: thigh, b: shin, pole: pole)
             set(leg, hip, Self.limbRotation(from: hip, to: ik.mid, front: ik.bend))
             set(shinJoint, ik.mid, Self.limbRotation(from: ik.mid, to: ik.end, front: ik.bend))
             set(foot, ik.end, target.rotation)
         }
         return out
+    }
+
+    /// The wrist of a hand that holds the pole, as near to `height` as the arm can reach.
+    private func hold(_ pole: Pole, at height: Float, from shoulder: V3, _ scale: Float) -> V3 {
+        let spot = pole.spot * scale, away = V3(shoulder.x - spot.x, 0, shoulder.z - spot.z), far = length(away)
+        // The palm is on the pole, so the wrist is next to it.
+        let beside = min(far, 0.045)
+        let reach = (upperArm + foreArm) * 0.985, span = max(0, reach * reach - (far - beside) * (far - beside)).squareRoot()
+        let wrist = far > 1e-3 ? spot + away / far * beside : spot
+        return V3(wrist.x, shoulder.y + min(max(height - shoulder.y, -span), span), wrist.z)
     }
 
     private static func twoBone(from s: V3, to t: V3, a: Float, b: Float, pole: V3)

@@ -96,9 +96,11 @@ private extension simd_float4x4 {
 
         let scene = try await ModelLibrary.scene(file)
         let skinner = try #require(scene.rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).first?.skinner)
-        skinner.boneWeights.data.withUnsafeBytes { raw in
-            for i in 0..<skinner.boneWeights.vectorCount {
-                let sum = (0..<4).reduce(Float(0)) { $0 + raw.loadUnaligned(fromByteOffset: i * skinner.boneWeights.dataStride + $1 * 4, as: Float.self) }
+        // Asked for once: every `boneWeights` is a new copy of all of them, and thousands of those fill the memory.
+        let weights = skinner.boneWeights, stride = weights.dataStride
+        weights.data.withUnsafeBytes { raw in
+            for i in 0..<weights.vectorCount {
+                let sum = (0..<4).reduce(Float(0)) { $0 + raw.loadUnaligned(fromByteOffset: i * stride + $1 * 4, as: Float.self) }
                 if abs(sum - 1) > 0.01 { Issue.record("point \(i) has weights adding up to \(sum)"); return }
             }
         }
