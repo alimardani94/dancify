@@ -109,6 +109,7 @@ struct HemMotion {
     // uses the same budget for rows running from the waist to the floor.
     private var stripNormal: V3?
     private var rowLength: Float = 0
+    private var spin = ClothGravity.Spin()
     private var ring: HemRing
     private var folds = [ClothGravity.Fold](repeating: .init(), count: HemRing.count)
     /// A sample of the original weighted hem, before adding any cloth displacement.
@@ -175,7 +176,7 @@ struct HemMotion {
         let width = seam.reduce(Float(0)) { $0 + (strip == 0 ? length(SIMD2($1.x, $1.z)) : abs($1.z)) } / Float(seam.count)
         let radius = rim.reduce(Float(0)) { $0 + length(SIMD2($1.x, $1.z)) } / Float(rim.count)
         ring = HemRing(drop: drop)
-        let seamDepth = min(0.06, drop * 0.25)
+        let seamDepth = min(0.06, drop * (strip == 0 ? 0.14 : 0.25))
         if strip != 0 {
             stripNormal = V3(0, 0, strip)
             rowLength = (drop - seamDepth) / Float(HemRing.count)
@@ -211,7 +212,11 @@ struct HemMotion {
             bone.name = "hem-\(sector)"
             let a = Float(sector) * (2 * .pi / Float(HemRing.count))
             let normal = strip == 0 ? V3(sin(a), 0, cos(a)) : V3(0, 0, strip)
-            let pivot = centre + normal * width - V3(0, seamDepth + rowLength * Float(sector), 0)
+            // A fitted dress is wider across the hips than front to back.
+            // Rotate each part around its actual seam to preserve that shape.
+            let near = seam.filter { dot($0, normal) > 0 && abs($0.x * normal.z - $0.z * normal.x) < 0.04 }
+            let depth = strip != 0 || near.isEmpty ? width : near.reduce(Float(0)) { $0 + dot($1, normal) } / Float(near.count)
+            let pivot = centre + normal * depth - V3(0, seamDepth + rowLength * Float(sector), 0)
             let source = bones[original]
             panels.append(Panel(localPivot: source.simdConvertPosition(pivot, from: root),
                                 restTurn: root.simdWorldOrientation.inverse * source.simdWorldOrientation,
@@ -222,10 +227,50 @@ struct HemMotion {
         }
         for i in ids where free[i] > 0 {
             let q = shape.points[i] - centre
+            // Some skirts have a closed underside with a triangle fan. Its
+            // centre has no polar angle. Balance opposite edges instead of
+            // sending the centre to a single side as the skirt folds over.
+            if strip == 0, q.y < -drop * 0.5, hypot(q.x, q.z) < radius * 0.15 {
+                let weights = influences.weights[i]
+                let main = (0..<4).sorted { weights[$0] > weights[$1] }
+                let sum = weights[main[0]] + weights[main[1]]
+                guard sum > 0 else { return nil }
+                let old = influences.indices[i]
+                for k in 0..<2 {
+                    let b = Int(old[main[k]])
+                    guard b < original.count else { return nil }
+                    for side in 0..<2 {
+                        let slot = 2 * k + side
+                        influences.indices[i][slot] = proxy(b, side * HemRing.count / 2)
+                        influences.weights[i][slot] = 0.5 * weights[main[k]] / sum
+                    }
+                }
+                continue
+            }
             let sector = strip == 0 ? (atan2(q.x, q.z) / (2 * .pi) + 1) * Float(HemRing.count)
                 : min(Float(HemRing.count - 1), max(0, (-q.y - seamDepth) / rowLength - 0.5))
             let lo = Int(sector), part = sector - Float(lo)
             let amounts = [1 - free[i], free[i] * (1 - part), free[i] * part]
+            if strip != 0 {
+                // One common coordinate frame for a whole row, even if the
+                // source was painted separately onto the left and right legs.
+                var ids = SIMD4<UInt16>.zero, weights = SIMD4<Float>.zero
+                ids[0] = proxy(0, lo)
+                ids[1] = proxy(0, min(lo + 1, HemRing.count - 1))
+                weights[0] = amounts[1]
+                weights[1] = amounts[2]
+                let old = influences.weights[i]
+                let pinned = (0..<4).sorted { old[$0] > old[$1] }.prefix(2)
+                let sum = pinned.reduce(Float(0)) { $0 + old[$1] }
+                guard sum > 0 else { return nil }
+                for (j, k) in pinned.enumerated() {
+                    ids[2 + j] = influences.indices[i][k]
+                    weights[2 + j] = amounts[0] * old[k] / sum
+                }
+                influences.indices[i] = ids
+                influences.weights[i] = weights
+                continue
+            }
             // Split the largest weights first. Even with all four slots occupied,
             // every original influence keeps exactly its share of the vertex.
             let order = (0..<4).filter { influences.weights[i][$0] > 0 }.sorted { influences.weights[i][$0] > influences.weights[i][$1] }
@@ -251,20 +296,31 @@ struct HemMotion {
     }
 
     mutating func update(_ solved: SolvedPose, root: SCNNode, travel: V3, dt: Float) {
-        let rim = samples.map { sample in
-            sample.reduce(V3.zero) { $0 + root.simdConvertPosition($1.point, from: $1.bone) * $1.weight }
+        let hips = solved.rotation[Joint.hips.rawValue]
+        let rim: [V3]
+        if let normal = stripNormal {
+            // Measure the motion of the hanging cloth independently of the feet.
+            let end = solved[.hips] + hips.act(normal * 0.13 - V3(0, ring.drop, 0))
+            rim = Array(repeating: end, count: HemRing.count)
+        } else {
+            rim = samples.map { sample in
+                sample.reduce(V3.zero) { $0 + root.simdConvertPosition($1.point, from: $1.bone) * $1.weight }
+            }
         }
         let offsets = ring.step(solved, travel: travel, dt: dt, samples: rim)
-        let hips = solved.rotation[Joint.hips.rawValue]
         let down = hips.act(V3(0, -1, 0))
+        spin.step(hips, dt: dt)
         var amounts = [Float](repeating: -1, count: HemRing.count)
         var rows: [ClothGravity.Row] = []
         if let normal = stripNormal, let first = panels.first {
             let out = hips.act(normal)
             let fraction = folds[0].step(down: down, outward: out, travel: travel, dt: dt)
             let start = first.pivot - V3(0, -rowLength * Float(first.sector), 0)
-            rows = ClothGravity.drape(from: solved[.hips] + hips.act(start), down: down, outward: out,
-                                      release: fraction, length: rowLength, count: HemRing.count)
+            let seam = solved[.hips] + hips.act(start)
+            let support = ClothGravity.Support(seam: seam, down: down, outward: out, pose: solved)
+            rows = ClothGravity.drape(from: seam, down: down, outward: out,
+                                      release: fraction, length: rowLength, count: HemRing.count,
+                                      support: support, sweep: spin.sweep(down: down, outward: out))
             amounts = Array(repeating: fraction, count: HemRing.count)
         }
         for panel in panels {
@@ -275,18 +331,20 @@ struct HemMotion {
                 amounts[sector] = folds[sector].step(down: down, outward: out, travel: travel, dt: dt)
             }
             let amount = amounts[sector]
-            let shift = rows.isEmpty ? offsets[sector] : offsets[panel.outward.z < 0 ? HemRing.count / 2 : 0] * Float(sector + 1) / Float(HemRing.count)
+            let sweep = spin.sweep(down: down, outward: out)
+            let shift = rows.isEmpty ? offsets[sector] + sweep * min(0.06, ring.drop * 0.24)
+                : offsets[panel.outward.z < 0 ? HemRing.count / 2 : 0] * (0.45 * Float(sector + 1) / Float(HemRing.count))
             let flutter = parent.simdConvertVector(shift, from: root)
-            guard amount > 0.0001 else {
+            guard !rows.isEmpty || amount > 0.0001 else {
                 panel.bone.simdOrientation = .identity
                 panel.bone.simdPosition = flutter
                 continue
             }
             // Release the leg weights before turning the panel over. Otherwise
             // a bent knee leaves a crease in the fabric long after it has fallen.
-            let unpin = smooth(amount / 0.42)
+            let unpin: Float = rows.isEmpty ? smooth(amount / 0.42) : 1
             let turn = rows.isEmpty
-                ? ClothGravity.bend(amount, down: down, outward: out, clearance: min(0.74, 0.17 / ring.drop))
+                ? ClothGravity.bend(amount, down: down, outward: out, clearance: min(0.45, 0.08 / ring.drop))
                 : rows[sector].turn
             let parentTurn = root.simdWorldOrientation.inverse * parent.simdWorldOrientation
             let follow = simd_slerp(parentTurn, hips * panel.restTurn, unpin)

@@ -83,6 +83,46 @@ import simd
         #expect(ring.step(rest, travel: V3(1, 0, 0), dt: dt, samples: rim(rest)).allSatisfy { $0 == .zero })
     }
 
+    @Test(arguments: [30, 60, 120])
+    func turningClothTrailsThenSettles(fps: Int) {
+        let down = V3(0, -1, 0), out = V3(0, 0, 1)
+        var spin = ClothGravity.Spin()
+        let dt = 1 / Float(fps)
+        for sign: Float in [-1, 1] {
+            for i in 0...fps {
+                let yaw = remainder(360 * sign * Float(i) * dt, 360)
+                spin.step(.turn(yaw: yaw), dt: dt)
+            }
+            let sweep = spin.sweep(down: down, outward: out)
+            #expect(sweep.x * sign < -0.1 && sweep.z > 0.1)
+            for _ in 0..<fps { spin.step(.identity, dt: dt) }
+            #expect(abs(spin.speed) < 0.001)
+        }
+        spin.step(.turn(yaw: 180), dt: 0)
+        #expect(spin.speed == 0)
+    }
+
+    @Test func skirtClearsTheKneeThenHangsVertically() throws {
+        var pose = Pose.standing
+        pose.hipsPosition.y -= 0.13
+        pose.hipsPosition.z -= 0.055
+        let solved = Skeleton(p: Proportions()).solve(pose)
+        let down = V3(0, -1, 0)
+        for side: Float in [-1, 1] {
+            let out = V3(0, 0, side)
+            let seam = solved[.hips] + down * 0.05 + out * 0.11
+            let support = ClothGravity.Support(seam: seam, down: down, outward: out, pose: solved)
+            let rows = ClothGravity.drape(from: seam, down: down, outward: out, release: 0,
+                                          length: 0.05, count: 12, support: support)
+            if side < 0 {
+                #expect(abs(rows[6].position.z - seam.z) < 0.001)
+            } else {
+                #expect(rows[9].position.z > solved[.shinL].z)
+            }
+            #expect(rows[10].turn.act(down).y < -0.99)
+        }
+    }
+
     @Test func openSkirtPanelsClearTheFloor() throws {
         let down = V3(1, 0, 0), lower = V3(0, -1, 0)
         let amount = ClothGravity.release(down, outward: lower)

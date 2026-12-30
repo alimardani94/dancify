@@ -104,6 +104,8 @@ struct HairMotion: Sendable {
     private var spine: [V3]
     private var skull: V3
     private var isSettled = false
+    private var spin: [ClothGravity.Spin]
+    private var lastStep: Float = 0
     /// The last so many chains are one head of hair.
     private let strandsTogether: Int
     /// Which way each chain leaves the head. Upside down, hair curves round that way on its way to the ground.
@@ -113,6 +115,7 @@ struct HairMotion: Sendable {
 
     /// `spine` runs from the hips to the neck, in the same resting position as the chains.
     init(rest: [[V3]], spine: [V3], skull: V3, together: Int, isHair: [Bool]? = nil) {
+        spin = Array(repeating: .init(), count: rest.count)
         self.isHair = isHair ?? rest.map { _ in true }
         outward = rest.enumerated().map { i, c in
             let centre = isHair?[i] == false ? Self.nearest(c[0], spine).point : skull
@@ -157,10 +160,12 @@ struct HairMotion: Sendable {
         // Where each chain would come to hang: as at rest while upright, towards the ground as the head tilts.
         var lines: [[V3]] = [], next: [[V3]] = [], clear: [[Float]] = []
         for c in rest.indices {
+            spin[c].step(turns[c], dt: dt)
             let root = anchors[c] * SIMD4(rest[c][0], 1), down = V3(0, -1, 0), tilt = down - turns[c].act(down)
             var chain = [V3(root.x, root.y, root.z)], along: [V3] = []
             // 0 for any ordinary nod, 1 when the head hangs upside down.
             let over = isHair[c] ? smooth((0.35 - dot(down, turns[c].act(down))) / 1.1) : 0, out = turns[c].act(outward[c])
+            let sweep = spin[c].sweep(down: turns[c].act(down), outward: out)
             // At rest the tips are far below the skull. Upside down they may lie as close to it as the roots do.
             let close = max(fromSkull[c][0], 0.105)
             clear.append(fromSkull[c].map { $0 + (min($0, close) - $0) * over })
@@ -172,7 +177,7 @@ struct HairMotion: Sendable {
                 if isHair[c] {
                     let fraction = Float(i) / Float(lengths[c].count)
                     let leaning = simd_normalize(hung + tilt * (0.55 + 0.35 * fraction) + V3(0, -1e-4, 0))
-                    let share = min(1, 0.55 + 0.3 * Float(i) + short)
+                    let share = min(1, 0.64 + 0.3 * Float(i) + short)
                     let falling = simd_normalize(hung * (1 - share) + down * share + out * (0.7 * (1 - share)) + V3(0, -1e-4, 0))
                     direction = simd_normalize(mix(leaning, falling, t: over) + out * (0.4 * over * (1 - over)))
                 } else {
@@ -189,7 +194,10 @@ struct HairMotion: Sendable {
                     let lateral = across - out * min(0, dot(across, out))
                     direction = simd_normalize(line + lateral * (0.36 * (1 - fall)) + V3(0, -1e-4, 0))
                 }
-                var p = chain[i] + direction * lengths[c][i]
+                // Leave the attachment still, let the tips fan out and trail.
+                let free = Float(i + 1) / Float(lengths[c].count)
+                let swept = simd_normalize(direction + sweep * free)
+                var p = chain[i] + swept * lengths[c][i]
                 if over > 0 {       // round the skull, not through it
                     let k = p - nextSkull, kl = length(k)
                     if kl < clear[c][i + 1], kl > 1e-5 { p += k / kl * (clear[c][i + 1] - kl) * over }
@@ -199,13 +207,17 @@ struct HairMotion: Sendable {
             }
             next.append(chain); lines.append(along)
         }
-        let jumped = length(travel) > 1.5 || zip(goals, next).contains { distance($0[0], $1[0]) > 0.8 }
+        let jumped = dt > 0.12 || length(travel) > 1.5 || zip(goals, next).contains { distance($0[0], $1[0]) > 0.8 }
         if dt <= 0 || !isSettled || jumped {
-            points = next; before = next
+            points = next; before = next; lastStep = 0
             isSettled = dt > 0
         } else {
             let steps = max(1, Int((min(dt, 0.1) * 90).rounded(.up))), h = min(dt, 0.1) / Float(steps)
             let follow = 1 - exp(-7 * h), shift = travel / Float(steps), widest = Float(cos(48 * Double.pi / 180))
+            // Verlet displacement represents one substep of velocity. Rescale it
+            // when the renderer changes frame rate mid-turn.
+            let ratio = lastStep > 0 ? min(2, h / lastStep) : 1
+            lastStep = h
             for step in 1...steps {
                 let t = Float(step) / Float(steps)
                 let line = zip(spine, nextSpine).map { $0 + ($1 - $0) * t }, ball = skull + (nextSkull - skull) * t
@@ -217,7 +229,8 @@ struct HairMotion: Sendable {
                         let old = points[c][i] - shift, was = before[c][i] - shift
                         // Firm near the scalp, loose towards the tips, and dragged along by the air and the hair around it.
                         let spring = 15 - 7 * Float(i) / Float(last), carried = (next[c][i] - goals[c][i]) / Float(steps) + shift
-                        let speed = (old - was) + (carried - (old - was)) * follow
+                        let prior = (old - was) * (step == 1 ? ratio : 1)
+                        let speed = prior + (carried - prior) * follow
                         var p = old + speed + (goal - old) * spring * spring * h * h
                         for _ in 0..<2 {
                             let near = Self.nearest(p, line), s = p - near.point, sl = length(s), out = (isHair[c] ? chest : turns[c]).act(side[c][i])
@@ -253,7 +266,11 @@ struct HairMotion: Sendable {
             (0..<(points[c].count - 1)).map { i in
                 let hung = turns[c].act(simd_normalize(rest[c][i + 1] - rest[c][i])), now = simd_normalize(points[c][i + 1] - points[c][i])
                 // The shortest way between opposite directions is anybody's guess, so go by way of the side the hair grows on.
-                let back = smooth((-0.1 - dot(hung, now)) / 0.6), way = simd_normalize(hung + now + turns[c].act(outward[c]) * (0.8 * back) + V3(0, 0, 1e-5))
+                let radial = turns[c].act(outward[c])
+                let back = smooth((-0.05 - dot(hung, now)) / 0.65)
+                let tangent = radial - hung * dot(radial, hung)
+                let around = length_squared(tangent) > 1e-6 ? simd_normalize(tangent) : turns[c].act(V3(0, -1, 0))
+                let way = simd_normalize((hung + now) * (1 - back) + around * back + V3(0, 0, 1e-5))
                 return Placement(position: points[c][i], turn: (Quat(from: way, to: now) * Quat(from: hung, to: way) * turns[c]).normalized)
             }
         }

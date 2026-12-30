@@ -8,7 +8,8 @@ import simd
 @MainActor
 @Suite struct CastTests {
     /// Where every point of the model's skin is right now.
-    private func skin(_ root: SCNNode, of isWanted: (SCNNode) -> Bool = { _ in true }, _ use: (_ point: V3, _ bone: SCNNode) -> Void) {
+    private func skin(_ root: SCNNode, of isWanted: (SCNNode) -> Bool = { _ in true },
+                      restVertex: (V3) -> Bool = { _ in true }, _ use: (_ point: V3, _ bone: SCNNode) -> Void) {
         for node in root.childNodes(passingTest: { n, _ in n.skinner != nil }) where isWanted(node) {
             guard let s = node.skinner, let shape = (node.geometry ?? s.baseGeometry).flatMap({ MeshShape($0, place: matrix_identity_float4x4) }) else { continue }
             let places = zip(s.bones, s.boneInverseBindTransforms!).map { bone, inverse in
@@ -16,7 +17,7 @@ import simd
             }
             let ws = s.boneWeights, js = s.boneIndices
             ws.data.withUnsafeBytes { w in js.data.withUnsafeBytes { j in
-                for (i, p) in shape.points.enumerated() {
+                for (i, p) in shape.points.enumerated() where restVertex(p) {
                     var at = V3.zero, total: Float = 0, best = (bone: 0, weight: Float(0))
                     for k in 0..<min(ws.componentsPerVector, js.componentsPerVector) {
                         let v = w.loadUnaligned(fromByteOffset: ws.dataOffset + i * ws.dataStride + k * 4, as: Float.self), o = js.dataOffset + i * js.dataStride + k * js.bytesPerComponent
@@ -55,6 +56,14 @@ import simd
             rig.apply(p, expression: .neutral, squash: 0, dt: 1 / 60)
         }
         let inverted = heights()
+        // The underside is a fan. No centre vertex should spike through the hem.
+        var radii: [Float] = []
+        skin(rig.root, restVertex: { hypot($0.x, $0.z) < 0.002 && (0.70...0.76).contains($0.y) }) { point, _ in
+            let offset = point - rig.solved[.hips]
+            radii.append(hypot(offset.x, offset.z))
+        }
+        #expect(radii.count > 10)
+        #expect(radii.allSatisfy { $0 < 0.06 }, "Furthest centre point: \(radii.max() ?? 0)")
         // Check the actual bottom edge, not just the rotations of helper bones.
         #expect(edge.allSatisfy { inverted[$0] < -low - 0.06 })
         for _ in 0..<120 { rig.apply(.standing, expression: .neutral, squash: 0, dt: 1 / 60) }

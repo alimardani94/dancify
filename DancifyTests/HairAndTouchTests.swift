@@ -62,6 +62,30 @@ import simd
         for (c, chain) in placed.enumerated() { for (i, p) in chain.enumerated() { #expect(distance(p.position, s.chains[c][i]) < 0.01, "didn't settle") } }
     }
 
+    @Test func spinningHairLagsAndRecoversAcrossFrameRates() throws {
+        let s = strands(length: 0.46), skull = V3(0, 1.67, 0)
+        var hair = HairMotion(rest: s.chains, spine: Self.spine, skull: skull, together: s.chains.count)
+        var peak: Float = 0, last: Float = 0
+        var yaw: Float = 0
+        for frame in 0..<300 {
+            let dt: Float = frame.isMultiple(of: 2) ? 1 / 30 : 1 / 120
+            if frame < 120 { yaw += dt * 360 }
+            let q = Quat.turn(yaw: yaw)
+            let placed = hair.update(anchors: s.chains.map { _ in simd_float4x4(q) },
+                                     spine: Self.spine, skull: skull, chest: q, travel: .zero, dt: dt)
+            last = 0
+            for (path, chain) in zip(placed, s.chains) {
+                let tip = try #require(path.last)
+                let error = distance(tip.position, q.act(chain[path.count - 1]))
+                #expect(error.isFinite && error < 0.65)
+                last = max(last, error)
+            }
+            peak = max(peak, last)
+        }
+        #expect(peak > 0.025)
+        #expect(last < 0.01)
+    }
+
     /// Held by the feet, long hair hangs towards the floor, past the crown and never through the skull.
     @Test(arguments: [180.0, -180, 150], [Float(0.7), 0.29])
     func hairHangsDownWhenUpsideDown(degrees: Double, length: Float) {
