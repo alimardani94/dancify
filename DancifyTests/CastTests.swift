@@ -32,6 +32,36 @@ import simd
         }
     }
 
+    @Test func theHemDropsWhenHeldByTheFeet() async throws {
+        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-elara" })?.look else {
+            Issue.record("Missing red dress fixture")
+            return
+        }
+        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+        func heights() -> [Float] {
+            var values: [Float] = []
+            skin(rig.root) { point, bone in
+                if bone.name?.hasPrefix("hem-") == true { values.append(point.y - rig.solved[.hips].y) }
+            }
+            return values
+        }
+        let rest = heights()
+        let low = try #require(rest.min())
+        let edge = rest.indices.filter { rest[$0] < low + 0.025 }
+        #expect(edge.count > 5)
+        for k in 1...120 {
+            var p = Pose.standing
+            p.rotateWhole(.turn(roll: min(180, Float(k) * 4)), about: V3(0, 0.97, 0))
+            rig.apply(p, expression: .neutral, squash: 0, dt: 1 / 60)
+        }
+        let inverted = heights()
+        // Check the actual bottom edge, not just the rotations of helper bones.
+        #expect(edge.allSatisfy { inverted[$0] < -low - 0.06 })
+        for _ in 0..<120 { rig.apply(.standing, expression: .neutral, squash: 0, dt: 1 / 60) }
+        let settled = heights()
+        #expect(edge.allSatisfy { abs(settled[$0] - rest[$0]) < 0.005 })
+    }
+
     @Test(arguments: CharacterSpec.realistic.map(\.id))
     func everyoneInTheCastDances(id: String) async throws {
         let spec = try #require(CharacterSpec.realistic.first { $0.id == id })

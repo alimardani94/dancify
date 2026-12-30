@@ -81,6 +81,37 @@ import simd
         }
     }
 
+    @Test(arguments: [30, 60, 120])
+    func trainHangsFromTheWaistAndSettles(fps: Int) {
+        let waist = Self.spine[0], head = V3(0, 1.66, 0)
+        let seam = waist + V3(0, 0, -0.16)
+        let chain = (0...5).map { seam - V3(0, Float($0) * 0.11, 0) }
+        var cloth = HairMotion(rest: [chain], spine: Self.spine, skull: head, together: 0, isHair: [false])
+        func step(_ degrees: Float, dt: Float) -> V3 {
+            let turn = Quat.turn(roll: degrees)
+            func at(_ p: V3) -> V3 { waist + turn.act(p - waist) }
+            var anchor = simd_float4x4(turn)
+            anchor.columns.3 = SIMD4(at(.zero), 1)
+            let links = cloth.update(anchors: [anchor], spine: Self.spine.map(at), skull: at(head),
+                                     chest: turn, travel: .zero, dt: dt)[0]
+            #expect(distance(links[0].position, at(seam)) < 0.001)
+            let tip = links.last!
+            return tip.position + tip.turn.act(V3(0, -0.11, 0))
+        }
+        #expect(step(180, dt: 0).y < waist.y - 0.40)
+        for direction in [Float(1), -1] {
+            _ = step(0, dt: 0)
+            var tip = V3.zero
+            for i in 0..<(fps * 2) {
+                tip = step(direction * min(180, Float(i) * 180 / Float(fps)), dt: 1 / Float(fps))
+                #expect(tip.y.isFinite && distance(tip, seam) < 0.56)
+            }
+            #expect(tip.y < waist.y - 0.4 && tip.z < seam.z)
+            for _ in 0..<(2 * fps) { tip = step(0, dt: 1 / Float(fps)) }
+            #expect(distance(tip, chain.last!) < 0.01)
+        }
+    }
+
     @Test func hairOfItsOwnShapeIsFoundOnImportedPeople() async throws {
         // The stand-in is bald, so nothing should be detached and the skin must stay as it was.
         let rig = try ModelRig(scene: MixamoFixture.scene())

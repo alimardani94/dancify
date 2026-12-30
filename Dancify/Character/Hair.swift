@@ -108,14 +108,15 @@ struct HairMotion: Sendable {
     private let strandsTogether: Int
     /// Which way each chain leaves the head. Upside down, hair curves round that way on its way to the ground.
     private let outward: [V3]
-    /// Only hair falls all the way over when the dancer is upside down. Clothing stays put.
+    /// Cloth clears the waist and shoulders. Hair wraps around the skull.
     private let isHair: [Bool]
 
     /// `spine` runs from the hips to the neck, in the same resting position as the chains.
     init(rest: [[V3]], spine: [V3], skull: V3, together: Int, isHair: [Bool]? = nil) {
         self.isHair = isHair ?? rest.map { _ in true }
-        outward = rest.map { c in
-            let d = V3(c[0].x - skull.x, 0, c[0].z - skull.z)
+        outward = rest.enumerated().map { i, c in
+            let centre = isHair?[i] == false ? Self.nearest(c[0], spine).point : skull
+            let d = V3(c[0].x - centre.x, 0, c[0].z - centre.z)
             return length(d) > 0.01 ? simd_normalize(d) : V3(0, 0, -1)
         }
         strandsTogether = together
@@ -129,7 +130,11 @@ struct HairMotion: Sendable {
             let limit: Float = isHair?[i] == false ? 0.12 : .infinity
             return chain.map { p in min(limit, distance(p, Self.nearest(p, spine).point) * 0.97) }
         }
-        side = rest.map { $0.map { p in simd_normalize(p - Self.nearest(p, spine).point + V3(0, 0, -1e-5)) } }
+        let directions = outward
+        side = rest.enumerated().map { i, chain in
+            if isHair?[i] == false { return Array(repeating: directions[i], count: chain.count) }
+            return chain.map { p in simd_normalize(p - Self.nearest(p, spine).point + V3(0, 0, -1e-5)) }
+        }
         fromSkull = rest.map { $0.map { p in min(distance(p, skull) * 0.97, 0.16) } }
         points = rest; before = rest; goals = rest
     }
@@ -163,14 +168,28 @@ struct HairMotion: Sendable {
             let short = 2 * max(0, 0.30 - lengths[c].reduce(0, +))
             for i in lengths[c].indices {
                 let hung = turns[c].act(simd_normalize(rest[c][i + 1] - rest[c][i]))
-                let fraction = Float(i) / Float(lengths[c].count)
-                // Stay attached when inverted. Pull a loose panel outward along the body
-                // instead of letting it snap through its anchor at 180 degrees.
-                let drape = tilt * (0.15 + 0.16 * fraction) + out * (0.32 * smooth((tilt.y * -0.5 - 0.3) / 0.7))
-                let pull = isHair[c] ? tilt * (0.55 + 0.35 * fraction) : drape
-                let leaning = simd_normalize(hung + pull + V3(0, -1e-4, 0))
-                let share = min(1, 0.55 + 0.3 * Float(i) + short), falling = simd_normalize(hung * (1 - share) + down * share + out * (0.7 * (1 - share)) + V3(0, -1e-4, 0))
-                var p = chain[i] + simd_normalize(mix(leaning, falling, t: over) + out * (0.4 * over * (1 - over))) * lengths[c][i]
+                let direction: V3
+                if isHair[c] {
+                    let fraction = Float(i) / Float(lengths[c].count)
+                    let leaning = simd_normalize(hung + tilt * (0.55 + 0.35 * fraction) + V3(0, -1e-4, 0))
+                    let share = min(1, 0.55 + 0.3 * Float(i) + short)
+                    let falling = simd_normalize(hung * (1 - share) + down * share + out * (0.7 * (1 - share)) + V3(0, -1e-4, 0))
+                    direction = simd_normalize(mix(leaning, falling, t: over) + out * (0.4 * over * (1 - over)))
+                } else {
+                    // The sewn edge rolls out first. Each subsequent link hangs more freely.
+                    // Following an arc avoids a zero direction at the top of a flip.
+                    let localDown = turns[c].act(down)
+                    let fall = ClothGravity.release(localDown, outward: out)
+                    let reach = Float(i) / Float(max(1, lengths[c].count - 1))
+                    let clearance = (lengths[c].count == 1 ? Float(0.34) : 0.78) * (1 - reach) + 0.08
+                    let arc = ClothGravity.bend(fall, down: localDown, outward: out, clearance: clearance)
+                    let away = arc.act(localDown)
+                    let line = mix(arc.act(hung), away, t: fall)
+                    let across = down - localDown * dot(down, localDown)
+                    let lateral = across - out * min(0, dot(across, out))
+                    direction = simd_normalize(line + lateral * (0.36 * (1 - fall)) + V3(0, -1e-4, 0))
+                }
+                var p = chain[i] + direction * lengths[c][i]
                 if over > 0 {       // round the skull, not through it
                     let k = p - nextSkull, kl = length(k)
                     if kl < clear[c][i + 1], kl > 1e-5 { p += k / kl * (clear[c][i + 1] - kl) * over }
@@ -201,7 +220,7 @@ struct HairMotion: Sendable {
                         let speed = (old - was) + (carried - (old - was)) * follow
                         var p = old + speed + (goal - old) * spring * spring * h * h
                         for _ in 0..<2 {
-                            let near = Self.nearest(p, line), s = p - near.point, sl = length(s), out = chest.act(side[c][i])
+                            let near = Self.nearest(p, line), s = p - near.point, sl = length(s), out = (isHair[c] ? chest : turns[c]).act(side[c][i])
                             if near.isBeside, sl < 0.25, dot(s, out) < 0 {
                                 p = near.point + out * fromSpine[c][i]        // never through to the other side
                             } else if sl < fromSpine[c][i], sl > 1e-5 {

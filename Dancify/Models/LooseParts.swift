@@ -81,7 +81,7 @@ struct LooseParts {
         // Never put a second rig over an authored skirt.
         if !chains.contains(where: { $0.skirt }) {
             let centre = (rest[.legL]! + rest[.legR]!) * 0.5
-            hems = skinned.compactMap { HemMotion(node: $0, centre: centre, root: root) }
+            hems = skinned.compactMap { HemMotion(node: $0, centre: centre, hips: rest[.hips]!, root: root) }
         }
         guard !lines.isEmpty else { return }
         motion = HairMotion(rest: lines, spine: [rest[.hips]!, rest[.spine]!, rest[.chest]!, rest[.neck]!], skull: rest[.head]! + V3(0, 0.12 * headSize, 0), together: strands.count,

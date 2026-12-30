@@ -1,7 +1,7 @@
 import SceneKit
 import simd
 
-/// Follow the legs with the original skin, then let the bottom of a skirt lag behind.
+/// Small-scale hem motion on top of the large fold around the waistband.
 /// The ring runs once per dancer. Only the skin weights are computed per vertex, at load time.
 struct HemRing {
     static let count = 12
@@ -95,11 +95,22 @@ struct HemRing {
 @MainActor
 struct HemMotion {
     private struct Panel {
+        // Local pivot and bind orientation let us remove the leg's motion without
+        // changing its bone, even on imported skeletons expressed in centimetres.
+        let localPivot: V3
+        let restTurn: Quat
+        let pivot: V3
+        let outward: V3
         let bone: SCNNode
         let sector: Int
     }
     private var panels: [Panel] = []
+    // Wraparound hems divide into angular sectors. A long open tabard
+    // uses the same budget for rows running from the waist to the floor.
+    private var stripNormal: V3?
+    private var rowLength: Float = 0
     private var ring: HemRing
+    private var folds = [ClothGravity.Fold](repeating: .init(), count: HemRing.count)
     /// A sample of the original weighted hem, before adding any cloth displacement.
     private struct Influence {
         let bone: SCNNode
@@ -135,23 +146,40 @@ struct HemMotion {
         }
     }
 
-    init?(node: SCNNode, centre: V3, root: SCNNode) {
+    init?(node: SCNNode, centre: V3, hips: V3, root: SCNNode) {
         guard let skin = node.skinner, let geometry = node.geometry ?? skin.baseGeometry, let first = skin.bones.first,
               let inverse = skin.boneInverseBindTransforms, inverse.count == skin.bones.count, let bind = inverse.first,
               skin.bones.count < 220 else { return nil }
+        // A dedicated panel can hang only in front or only behind. A combined
+        // mesh still needs the wraparound check to avoid lifting skin or trousers.
+        let material = geometry.materials.count == 1 ? ModelRig.plainName(geometry.materials.first?.name ?? "") : ""
+        if ["skin", "body", "legs", "pants", "trouser"].contains(where: material.contains) { return nil }
+        let named = ["skirt", "dress", "gown"].contains(where: material.contains)
         let matrix = root.simdConvertTransform(matrix_identity_float4x4, from: first)
             * simd_float4x4(bind.scnMatrix4Value) * simd_float4x4(skin.baseGeometryBindTransform)
         guard let shape = MeshShape(geometry, place: matrix),
               shape.points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }),
-              shape.points.contains(where: { $0.y < centre.y - 0.095 && abs($0.x - centre.x) < 0.055 && $0.z - centre.z > 0.055 })
+              shape.points.contains(where: { $0.y < centre.y - 0.095 && abs($0.x - centre.x) < 0.055 && abs($0.z - centre.z) > 0.055 })
         else { return nil }
-        let ids = Self.garment(shape, centre: centre)
+        let ids = named ? shape.points.indices.filter { shape.points[$0].y < centre.y - 0.015 } : Self.garment(shape, centre: centre)
+        guard ids.count >= 24 else { return nil }
+        let front = ids.allSatisfy { shape.points[$0].z > centre.z }
+        let back = ids.allSatisfy { shape.points[$0].z < centre.z }
+        let strip: Float = front ? 1 : (back ? -1 : 0)
         guard let bottom = ids.map({ shape.points[$0].y }).min() else { return nil }
         let drop = centre.y - bottom
         let rim = ids.map { shape.points[$0] - centre }.filter { $0.y < -drop * 0.8 }
         guard !rim.isEmpty else { return nil }
+        let seam = ids.map { shape.points[$0] - centre }.filter { $0.y > -0.10 }
+        guard !seam.isEmpty else { return nil }
+        let width = seam.reduce(Float(0)) { $0 + (strip == 0 ? length(SIMD2($1.x, $1.z)) : abs($1.z)) } / Float(seam.count)
         let radius = rim.reduce(Float(0)) { $0 + length(SIMD2($1.x, $1.z)) } / Float(rim.count)
         ring = HemRing(drop: drop)
+        let seamDepth = min(0.06, drop * 0.25)
+        if strip != 0 {
+            stripNormal = V3(0, 0, strip)
+            rowLength = (drop - seamDepth) / Float(HemRing.count)
+        }
         guard var influences = SkinWeights(skin, count: shape.points.count) else { return nil }
         let edge = ids.filter { shape.points[$0].y < centre.y - drop * 0.80 }
         let original = skin.bones
@@ -173,23 +201,29 @@ struct HemMotion {
         var bones = skin.bones, binds = inverse
         var lookup: [Int: UInt16] = [:]
         var free = [Float](repeating: 0, count: shape.points.count)
-        for i in ids { free[i] = smooth(((centre.y - shape.points[i].y) / drop - 0.18) / 0.82) }
-        // Copy a bone's inverse bind verbatim. A child at the origin then gives precisely
-        // the original deformation, plus a small translation from the panel simulation.
+        for i in ids { free[i] = smooth((centre.y - shape.points[i].y - 0.02) / min(0.11, drop * 0.55)) }
+        // Copy the inverse bind so a neutral helper preserves the original deformation.
         func proxy(_ original: Int, _ sector: Int) -> UInt16 {
             let key = original * HemRing.count + sector
             if let cached = lookup[key] { return cached }
             let id = UInt16(bones.count), bone = SCNNode()
             lookup[key] = id
             bone.name = "hem-\(sector)"
-            panels.append(Panel(bone: bone, sector: sector))
+            let a = Float(sector) * (2 * .pi / Float(HemRing.count))
+            let normal = strip == 0 ? V3(sin(a), 0, cos(a)) : V3(0, 0, strip)
+            let pivot = centre + normal * width - V3(0, seamDepth + rowLength * Float(sector), 0)
+            let source = bones[original]
+            panels.append(Panel(localPivot: source.simdConvertPosition(pivot, from: root),
+                                restTurn: root.simdWorldOrientation.inverse * source.simdWorldOrientation,
+                                pivot: pivot - hips, outward: normal, bone: bone, sector: sector))
             bones.append(bone)
             binds.append(inverse[original])
             return id
         }
         for i in ids where free[i] > 0 {
             let q = shape.points[i] - centre
-            let sector = (atan2(q.x, q.z) / (2 * .pi) + 1) * Float(HemRing.count)
+            let sector = strip == 0 ? (atan2(q.x, q.z) / (2 * .pi) + 1) * Float(HemRing.count)
+                : min(Float(HemRing.count - 1), max(0, (-q.y - seamDepth) / rowLength - 0.5))
             let lo = Int(sector), part = sector - Float(lo)
             let amounts = [1 - free[i], free[i] * (1 - part), free[i] * part]
             // Split the largest weights first. Even with all four slots occupied,
@@ -221,9 +255,46 @@ struct HemMotion {
             sample.reduce(V3.zero) { $0 + root.simdConvertPosition($1.point, from: $1.bone) * $1.weight }
         }
         let offsets = ring.step(solved, travel: travel, dt: dt, samples: rim)
+        let hips = solved.rotation[Joint.hips.rawValue]
+        let down = hips.act(V3(0, -1, 0))
+        var amounts = [Float](repeating: -1, count: HemRing.count)
+        var rows: [ClothGravity.Row] = []
+        if let normal = stripNormal, let first = panels.first {
+            let out = hips.act(normal)
+            let fraction = folds[0].step(down: down, outward: out, travel: travel, dt: dt)
+            let start = first.pivot - V3(0, -rowLength * Float(first.sector), 0)
+            rows = ClothGravity.drape(from: solved[.hips] + hips.act(start), down: down, outward: out,
+                                      release: fraction, length: rowLength, count: HemRing.count)
+            amounts = Array(repeating: fraction, count: HemRing.count)
+        }
         for panel in panels {
             guard let parent = panel.bone.parent else { continue }
-            panel.bone.simdPosition = parent.simdConvertVector(offsets[panel.sector], from: root)
+            let out = hips.act(panel.outward)
+            let sector = panel.sector
+            if amounts[sector] < 0 {
+                amounts[sector] = folds[sector].step(down: down, outward: out, travel: travel, dt: dt)
+            }
+            let amount = amounts[sector]
+            let shift = rows.isEmpty ? offsets[sector] : offsets[panel.outward.z < 0 ? HemRing.count / 2 : 0] * Float(sector + 1) / Float(HemRing.count)
+            let flutter = parent.simdConvertVector(shift, from: root)
+            guard amount > 0.0001 else {
+                panel.bone.simdOrientation = .identity
+                panel.bone.simdPosition = flutter
+                continue
+            }
+            // Release the leg weights before turning the panel over. Otherwise
+            // a bent knee leaves a crease in the fabric long after it has fallen.
+            let unpin = smooth(amount / 0.42)
+            let turn = rows.isEmpty
+                ? ClothGravity.bend(amount, down: down, outward: out, clearance: min(0.74, 0.17 / ring.drop))
+                : rows[sector].turn
+            let parentTurn = root.simdWorldOrientation.inverse * parent.simdWorldOrientation
+            let follow = simd_slerp(parentTurn, hips * panel.restTurn, unpin)
+            let local = (parentTurn.inverse * turn * follow).normalized
+            let waist = rows.isEmpty ? solved[.hips] + hips.act(panel.pivot) + out * (0.045 * amount) : rows[sector].position
+            let pivot = mix(panel.localPivot, parent.simdConvertPosition(waist, from: root), t: unpin)
+            panel.bone.simdOrientation = local
+            panel.bone.simdPosition = pivot - local.act(panel.localPivot) + flutter * (1 - 0.8 * amount)
         }
     }
 }
