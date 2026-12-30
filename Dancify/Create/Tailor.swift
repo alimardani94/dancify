@@ -58,7 +58,11 @@ final class Tailor {
             guard let picture = now?[view] else { throw ModelLibrary.Failure.unreadable }
             return Sketcher.Request(prompt: DancerPrompt.outfit(view, wish: wish), pictures: [picture])
         } deliver: { [self] file in
-            try await deliver(file, sketcher.references, name)
+            do { try await deliver(file, sketcher.references, name) } catch let failure as KeptHead.Failure {
+                // The same drawings would only fail again.
+                sketcher.forget()
+                throw failure
+            }
             self.wish = ""
         }
     }

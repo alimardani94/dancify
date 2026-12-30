@@ -21,20 +21,27 @@ struct MeshShape {
         triangles = []
         let count = points.count
         for element in geometry.elements {
-            let size = element.bytesPerIndex, n = element.primitiveCount * 3
-            guard element.primitiveType == .triangles, [2, 4].contains(size), element.indicesChannelCount == 1, n * size <= element.data.count else { return nil }
-            var isSound = true
-            element.data.withUnsafeBytes { raw in
-                func index(_ k: Int) -> Int32 {
-                    size == 2 ? Int32(raw.loadUnaligned(fromByteOffset: k * 2, as: UInt16.self)) : Int32(truncatingIfNeeded: raw.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self))
-                }
-                for t in 0..<element.primitiveCount {
-                    let v = SIMD3(index(t * 3), index(t * 3 + 1), index(t * 3 + 2))
-                    guard v.min() >= 0, v.max() < count else { isSound = false; return }
-                    triangles.append(v)
-                }
+            guard let list = Self.triangles(element, count: count) else { return nil }
+            triangles += list
+        }
+    }
+
+    /// The corners of an element's triangles, or nil when it holds something else or points past the end.
+    static func triangles(_ element: SCNGeometryElement, count: Int) -> [SIMD3<Int32>]? {
+        let size = element.bytesPerIndex, n = element.primitiveCount * 3
+        guard element.primitiveType == .triangles, [2, 4].contains(size), element.indicesChannelCount == 1, n * size <= element.data.count else { return nil }
+        var out: [SIMD3<Int32>] = []
+        out.reserveCapacity(element.primitiveCount)
+        return element.data.withUnsafeBytes { raw in
+            func index(_ k: Int) -> Int32 {
+                size == 2 ? Int32(raw.loadUnaligned(fromByteOffset: k * 2, as: UInt16.self)) : Int32(truncatingIfNeeded: raw.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self))
             }
-            guard isSound else { return nil }
+            for t in 0..<element.primitiveCount {
+                let v = SIMD3(index(t * 3), index(t * 3 + 1), index(t * 3 + 2))
+                guard v.min() >= 0, v.max() < count else { return nil }
+                out.append(v)
+            }
+            return out
         }
     }
 

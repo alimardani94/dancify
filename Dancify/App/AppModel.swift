@@ -359,23 +359,25 @@ final class AppModel {
         guard let id = tailor.client?.id, let model = model(id) else { return }
         guard let painter = studio.readyPainter() else { tailor.sketcher.problem = PhotoStudio.lostKey; return }
         tailor.start(with: painter) {
+            try await ModelLibrary.checkHead(of: model)
             let kept = DancerPrompt.View.allCases.reduce(into: [DancerPrompt.View: Data]()) { $0[$1] = try? Data(contentsOf: model.drawing($1, of: model.wearing)) }
             if kept.count == DancerPrompt.View.allCases.count { return kept }
-            return ReferenceShots.take(try ModelRig(scene: try await ModelLibrary.scene(model.url)))
+            return ReferenceShots.take(try ModelRig(scene: try await ModelLibrary.scene(model)))
         } deliver: { [self] file, drawings, name in
-            try await addOutfit(file, drawings: drawings, name: name, to: id)
+            try await addOutfit(file, drawings: drawings, name: name, over: model.wearing, to: id)
         }
     }
 
-    /// Hangs a finished figure in a dancer's wardrobe and puts it on them.
-    func addOutfit(_ file: URL, drawings: [DancerPrompt.View: Data], name: String, to id: String) async throws {
+    /// Hangs a finished figure in a dancer's wardrobe and puts it on them. `from` is what they had on in the pictures it was made from.
+    func addOutfit(_ file: URL, drawings: [DancerPrompt.View: Data], name: String, over from: ImportedModel.Outfit.ID?, to id: String) async throws {
         guard var dressed = model(id) else { throw CancellationError() }      // deleted meanwhile
-        let outfit = ImportedModel.Outfit(name: name)
+        let outfit = ImportedModel.Outfit(name: name, from: from)
         dressed.outfits = (dressed.outfits ?? []) + [outfit]
         dressed.wearing = outfit.id
         try FileManager.default.copyItem(at: file, to: dressed.url)
         do {
-            try savePortrait(StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(dressed.url))), of: dressed)
+            let scene = try await ModelLibrary.scene(dressed.url, headFrom: dressed.looks(before: outfit.id), mustFit: true)
+            try savePortrait(StageScene(rig: try ModelRig(scene: scene)), of: dressed)
             dressed.save(drawings, of: outfit.id)
             guard model(id) != nil else { throw CancellationError() }
             try update(id) { $0.outfits = ($0.outfits ?? []) + [outfit] }
@@ -471,7 +473,7 @@ final class AppModel {
 
     func stage(for spec: CharacterSpec) async throws -> StageScene {
         if case let .model(model) = spec.look {
-            return StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
+            return StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model)))
         }
         return StageScene(await mesh(spec))
     }

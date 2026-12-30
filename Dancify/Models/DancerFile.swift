@@ -79,7 +79,7 @@ struct DancerFile: Codable, Sendable {
         var model = ImportedModel(id: "model-\(UUID().uuidString)", name: ModelLibrary.displayName(dancer.name), file: dancer.file)
         model.isFromPhoto = dancer.isFromPhoto
         model.favourite = dancer.favourite.flatMap(Move.init)?.rawValue
-        let outfits = (dancer.outfits ?? []).filter { files["\($0.id).glb"] != nil && $0.id.hasPrefix("outfit-") }.map { ImportedModel.Outfit(id: $0.id, name: ModelLibrary.displayName($0.name)) }
+        let outfits = (dancer.outfits ?? []).filter { files["\($0.id).glb"] != nil && $0.id.hasPrefix("outfit-") }.map { ImportedModel.Outfit(id: $0.id, name: ModelLibrary.displayName($0.name), from: $0.from) }
         if !outfits.isEmpty { model.outfits = outfits }
         if outfits.contains(where: { $0.id == dancer.wearing }) { model.wearing = dancer.wearing }
 

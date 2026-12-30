@@ -23,7 +23,7 @@ final class ModelRig: Rig {
     }
 
     /// Everybody is brought to a natural height next to the rest of the cast.
-    static let height: Float = 1.72
+    nonisolated static let height: Float = 1.72
 
     let root = SCNNode()
     let skeleton: Skeleton
@@ -203,7 +203,7 @@ final class ModelRig: Rig {
     // MARK: Normalising the model
 
     /// Files saved with an animation open mid-dance; the skin remembers the neutral pose.
-    private static func restoreBindPose(_ skinners: [SCNSkinner]) {
+    nonisolated static func restoreBindPose(_ skinners: [SCNSkinner]) {
         for skinner in skinners {
             guard let inverse = skinner.boneInverseBindTransforms, inverse.count == skinner.bones.count else { continue }
             var bind: [ObjectIdentifier: simd_float4x4] = [:]
@@ -216,7 +216,7 @@ final class ModelRig: Rig {
     }
 
     /// Turns the model upright and towards the viewer, whichever way its file had it.
-    private static func standUp(_ content: SCNNode, _ f: Found, root: SCNNode) {
+    nonisolated static func standUp(_ content: SCNNode, _ f: Found, root: SCNNode) {
         func at(_ j: Joint) -> V3 { position(f.joints[j]!, in: root) }
         let hips = (at(.legL) + at(.legR)) / 2
         let up = normalize(at(.neck) - hips)
@@ -229,7 +229,7 @@ final class ModelRig: Rig {
         }
     }
 
-    private static func scaleToHeight(_ content: SCNNode, _ f: Found, skinned: [SCNNode], root: SCNNode) throws {
+    nonisolated static func scaleToHeight(_ content: SCNNode, _ f: Found, skinned: [SCNNode], root: SCNNode) throws {
         var low = Float.greatestFiniteMagnitude, high = -low
         for node in skinned {
             guard let skinner = node.skinner, let geometry = node.geometry ?? skinner.baseGeometry,
@@ -397,7 +397,7 @@ final class ModelRig: Rig {
 
     // MARK: Transforms in stage space
 
-    private static func position(_ node: SCNNode, in root: SCNNode) -> V3 { root.simdConvertPosition(.zero, from: node) }
+    nonisolated static func position(_ node: SCNNode, in root: SCNNode) -> V3 { root.simdConvertPosition(.zero, from: node) }
 
     private static func rotation(_ node: SCNNode, in root: SCNNode) -> Quat {
         let m = root.simdConvertTransform(matrix_identity_float4x4, from: node)

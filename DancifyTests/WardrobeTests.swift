@@ -176,3 +176,94 @@ import simd
         for beat in [0, 3.9, 4, 1e6] { let c = PartyBeat(beat: beat, kick: 1).colours; #expect([c.0, c.1].allSatisfy { $0.min() >= 0 && $0.max() <= 1 }) }
     }
 }
+
+/// A change of clothes leaves the head alone.
+@MainActor
+@Suite struct KeptHeadTests {
+    private func url(_ id: String) throws -> URL { try #require(Bundle.main.url(forResource: id, withExtension: "glb")) }
+
+    /// Somebody's own pictures made into a body, the way an outfit is.
+    private func outfit(of id: String) async throws -> URL {
+        let v = try DrawnViews.draw(try await ModelLibrary.scene(try url(id)))
+        let file = URL.cachesDirectory.appending(path: "DancifyTests-\(UUID().uuidString).glb")
+        try PhotoBody(front: v[.front]!, back: v[.back]!, side: v[.side]!, cell: 0.014, pixelsPerMetre: 300).glb().write(to: file)
+        return file
+    }
+
+    /// The face from close by, without lights.
+    private func face(_ rig: ModelRig) throws -> [V3] {
+        let scene = SCNScene(), camera = SCNNode(), renderer = SCNRenderer(device: nil, options: nil), side = 96
+        scene.background.contents = NSColor.gray
+        scene.rootNode.addChildNode(rig.root)
+        rig.root.enumerateHierarchy { node, _ in node.geometry?.materials.forEach { $0.lightingModel = .constant } }
+        camera.camera = SCNCamera()
+        camera.camera!.usesOrthographicProjection = true
+        camera.camera!.orthographicScale = 0.075
+        camera.simdPosition = rig.solved[.head] + V3(0, 0.07, 3)
+        scene.rootNode.addChildNode(camera)
+        renderer.scene = scene; renderer.pointOfView = camera
+        let image = try #require(renderer.snapshot(atTime: 0, with: CGSize(width: side, height: side), antialiasingMode: .multisampling4X).cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let see = NSBitmapImageRep(cgImage: image)
+        return (0..<(side * side)).map { i in
+            let c = see.colorAt(x: i % side, y: i / side)!.usingColorSpace(.sRGB)!
+            return V3(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
+        }
+    }
+    private func apart(_ a: [V3], _ b: [V3]) -> Float { zip(a, b).reduce(0) { $0 + distance($1.0, $1.1) } / Float(a.count) }
+
+    @Test(arguments: ["cast-elara", "cast-officer"]) func theFaceSurvivesNewClothes(id: String) async throws {
+        let file = try await outfit(of: id)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let before = try face(try ModelRig(scene: try await ModelLibrary.scene(try url(id))))
+        let drawn = try face(try ModelRig(scene: try await ModelLibrary.scene(file)))
+        let body = try await ModelLibrary.scene(file)
+        #expect(KeptHead.put(from: try await ModelLibrary.scene(try url(id)), on: body))
+        let rig = try ModelRig(scene: body), after = try face(rig)
+        #expect(apart(before, after) < 0.6 * apart(before, drawn), "\(apart(before, after)) with their own head, \(apart(before, drawn)) without")
+
+        // And it still dances: every joint is where the pose puts it.
+        let joints = try ModelRig.bones(in: rig.root)
+        for move in Move.allCases {
+            rig.apply(move.pose(beat: 0.74, energy: 0.8), expression: .happy, squash: 0, dt: 0)
+            for joint in [Joint.footL, .handR, .neck, .head] {
+                let gap = distance(rig.root.simdConvertPosition(.zero, from: joints[joint]!), rig.solved[joint])
+                #expect(gap < 0.05, "\(move) \(joint) is \(gap) m off")
+            }
+        }
+    }
+
+    /// Dancers made from photos were drawn themselves, and keep that first head.
+    @Test func dancersFromPhotosKeepTheirHeadToo() async throws {
+        let first = try await outfit(of: "cast-elara"), second = try await outfit(of: "cast-officer")
+        defer { for f in [first, second] { try? FileManager.default.removeItem(at: f) } }
+        let own = try face(try ModelRig(scene: try await ModelLibrary.scene(first))), other = try face(try ModelRig(scene: try await ModelLibrary.scene(second)))
+        let dressed = try face(try ModelRig(scene: try await ModelLibrary.scene(second, headFrom: [first], mustFit: true)))
+        #expect(apart(own, dressed) < 0.6 * apart(own, other), "\(apart(own, dressed)) from their own face, which is \(apart(own, other)) from the drawn one")
+    }
+
+    /// A new outfit fails rather than change somebody's face, and a file that was no drawing is left as it is.
+    @Test func nobodyGetsAnotherFace() async throws {
+        let file = try await outfit(of: "cast-elara"), gone = URL.cachesDirectory.appending(path: "DancifyTests-gone.glb")
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: (any Error).self) { try await ModelLibrary.scene(file, headFrom: [gone], mustFit: true) }
+        #expect(try await !ModelLibrary.scene(file, headFrom: [gone]).rootNode.childNodes.isEmpty, "an outfit from before still opens")
+        #expect(!KeptHead.isFound(in: SCNScene()))
+        #expect(KeptHead.isFound(in: try await ModelLibrary.scene(try url("cast-elara"))))
+        let plain = try await ModelLibrary.scene(try url("cast-elara"), headFrom: [gone], mustFit: true)
+        #expect(plain.rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count == (try await ModelLibrary.scene(try url("cast-elara"))).rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count)
+    }
+
+    /// An outfit made over another one takes the head from the first look that has one of its own.
+    @Test func headsComeFromTheRightLook() throws {
+        var model = ImportedModel(id: "model-test", name: "Sam", file: "model.dae")
+        model.outfits = [.init(id: "outfit-a", name: "A"), .init(id: "outfit-b", name: "B", from: "outfit-a"), .init(id: "outfit-c", name: "C", from: "outfit-b"),
+                         .init(id: "outfit-d", name: "D", from: "outfit-gone"), .init(id: "outfit-e", name: "E", from: "outfit-f"), .init(id: "outfit-f", name: "F", from: "outfit-e")]
+        func looks(_ id: String) -> [String] { model.looks(before: id).map(\.lastPathComponent) }
+        #expect(looks("outfit-a") == ["model.dae"])
+        #expect(looks("outfit-c") == ["outfit-b.glb", "outfit-a.glb", "model.dae"])
+        #expect(looks("outfit-d") == ["model.dae"])
+        #expect(looks("outfit-e") == ["outfit-f.glb", "model.dae"], "a circle ends")
+        // Outfits from before this was kept still load.
+        #expect(try JSONDecoder().decode(ImportedModel.Outfit.self, from: Data(#"{"id":"outfit-1","name":"Old"}"#.utf8)).from == nil)
+    }
+}

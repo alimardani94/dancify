@@ -133,7 +133,7 @@ This works like making a dancer from a photo, with the same OpenAI key: three dr
 
 - **Pictures of the dancer go to OpenAI**: their drawings, or if they have none, pictures Dancify takes of them. Only do this with yourself, or with adults who agreed to it.
 - **The clothes are always ordinary, complete ones.** Dancify asks for nothing see-through or revealing.
-- **A new outfit is a new drawing**, so the face can come out slightly different.
+- **The face stays the same.** Only the clothes and body come from the new drawings; the dancer keeps their own head and hair, and gets a hat on top if you ask for one. New glasses, make-up or hairstyles don't show.
 - **Elara and Officer Reed** have no wardrobe and can't be shared. The licence of one rules out AI, and that of the other isn't confirmed.
 
 ## Sharing dancers and clips

@@ -102,7 +102,14 @@ struct LooseParts {
         return (strands, bones)
     }
 
-    private static func read(_ node: SCNNode, root: SCNNode) -> Skin? {
+    /// Which points of these meshes are hair, for meshes that have it apart from the rest of the head.
+    nonisolated static func hair(on nodes: [SCNNode], headAt: V3, size: Float, root: SCNNode) -> [ObjectIdentifier: [Bool]] {
+        var skins = nodes.compactMap { read($0, root: root) }
+        findHair(&skins, headAt: headAt, size: size)
+        return Dictionary(skins.map { (ObjectIdentifier($0.node), $0.isHair) }) { a, _ in a }
+    }
+
+    private nonisolated static func read(_ node: SCNNode, root: SCNNode) -> Skin? {
         guard let skinner = node.skinner, let geometry = node.geometry ?? skinner.baseGeometry, let bone = skinner.bones.first,
               let inverse = skinner.boneInverseBindTransforms?.first, let source = geometry.sources(for: .vertex).first,
               source.usesFloatComponents, source.bytesPerComponent == 4, source.componentsPerVector >= 3,
@@ -122,7 +129,7 @@ struct LooseParts {
     }
 
     /// Hair is a separate piece that starts near the crown, ends below the jaw and leaves the face free.
-    private static func findHair(_ skins: inout [Skin], headAt: V3, size: Float) {
+    private nonisolated static func findHair(_ skins: inout [Skin], headAt: V3, size: Float) {
         for i in skins.indices {
             let s = skins[i], names = [s.node.name, s.node.parent?.name, s.geometry.name] + s.geometry.materials.map(\.name)
             if s.geometry.materials.count == 1, names.contains(where: { $0?.lowercased().contains("hair") == true }) { skins[i].isHair = s.isHair.map { _ in true } }
@@ -163,7 +170,7 @@ struct LooseParts {
         for i in skins.indices { for k in skins[i].points.indices { skins[i].isHair[k] = hair.contains(pieces[at]); at += 1 } }
     }
 
-    private static func colours(_ s: Skin) -> [V3]? {
+    private nonisolated static func colours(_ s: Skin) -> [V3]? {
         guard let c = s.geometry.sources(for: .color).first, c.usesFloatComponents, c.bytesPerComponent == 4, c.componentsPerVector >= 3, c.vectorCount == s.points.count else { return nil }
         return c.data.withUnsafeBytes { raw in
             (0..<c.vectorCount).map { i in

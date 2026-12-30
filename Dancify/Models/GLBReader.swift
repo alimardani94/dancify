@@ -93,7 +93,9 @@ struct GLBReader {
     private var images: [String: CGImage] = [:]
     private var materials: [Int: SCNMaterial] = [:]
     /// Dancers made from photos are painted right up to the edges, and their pieces only match with those.
-    private var isOurs: Bool { file.asset?.generator == "Dancify" }
+    private var isOurs: Bool { file.asset?.generator == Self.ours }
+    /// Also the name of the root of their scene.
+    static let ours = "Dancify"
 
     init(_ data: Data) throws {
         func word(_ at: Int) throws -> Int {
@@ -205,6 +207,7 @@ struct GLBReader {
 
     private mutating func build() throws -> SCNScene {
         let scene = SCNScene(), list = file.nodes ?? []
+        if isOurs { scene.rootNode.name = Self.ours }
         let nodes = list.map { n -> SCNNode in
             let node = SCNNode()
             node.name = n.name

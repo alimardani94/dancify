@@ -454,7 +454,13 @@ enum RenderSheet {
     /// `Dancify --render-model <file> <png>`: a model standing, dancing, falling and getting up.
     private static func renderModel(_ file: URL, to png: URL) async {
         do {
-            let rig = try ModelRig(scene: try await ModelLibrary.scene(file))
+            let scene = try await ModelLibrary.scene(file)
+            // `--head original.glb` is what the wardrobe does with an outfit.
+            if let i = CommandLine.arguments.firstIndex(of: "--head"), i + 1 < CommandLine.arguments.count {
+                let started = Date(), done = KeptHead.put(from: try await ModelLibrary.scene(URL(fileURLWithPath: CommandLine.arguments[i + 1])), on: scene)
+                print(done ? "own head" : "no head", Date().timeIntervalSince(started))
+            }
+            let rig = try ModelRig(scene: scene)
             let stage = StageScene(rig: rig)
             save(hairStrip(stage), columns: 6, side: 420, to: png.deletingPathExtension().appendingPathExtension("hair.png"), zoom: 1.35)
             // A closer look, all the way round and in poses that stretch the most.

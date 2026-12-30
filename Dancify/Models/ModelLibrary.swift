@@ -22,6 +22,8 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
         /// Also what its files are called.
         var id = "outfit-\(UUID().uuidString)"
         var name: String
+        /// What they had on when it was made, which is where their head comes from. Nil is the original.
+        var from: String?
     }
 
     /// Comes with Dancify, rather than from the user.
@@ -34,6 +36,12 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
     /// The files of an outfit, or of the original.
     func model(of outfit: Outfit.ID?) -> URL { folder.appending(path: outfit.map { "\($0).glb" } ?? file) }
     func picture(of outfit: Outfit.ID?) -> URL { folder.appending(path: "\(outfit ?? "thumbnail").png") }
+    /// The looks an outfit goes back to, the nearest first and the original last.
+    func looks(before outfit: Outfit.ID) -> [URL] {
+        var out: [URL] = [], seen: Set = [outfit], next = outfits?.first { $0.id == outfit }?.from
+        while let id = next, seen.insert(id).inserted, let look = outfits?.first(where: { $0.id == id }) { out.append(model(of: id)); next = look.from }
+        return out + [model(of: nil)]
+    }
     /// What OpenAI drew this look from, for the next change of clothes. Dancers from before 1.4 and from 3D files have none.
     func drawing(_ view: DancerPrompt.View, of outfit: Outfit.ID?) -> URL { folder.appending(path: "\(outfit ?? "original")-\(view.rawValue).jpg") }
 
@@ -137,6 +145,42 @@ enum ModelLibrary {
             throw error
         }
     }
+
+    /// A dancer in what they are wearing. Outfits made from drawings get the dancer's own head, which no drawing can replace.
+    static func scene(_ model: ImportedModel) async throws -> SCNScene {
+        guard !model.isBuiltIn, let outfit = model.wearing else { return try await scene(model.url) }
+        return try await scene(model.url, headFrom: model.looks(before: outfit))
+    }
+
+    /// With `mustFit` it fails rather than show somebody with the face of a drawing.
+    static func scene(_ body: URL, headFrom looks: [URL], mustFit: Bool = false) async throws -> SCNScene {
+        let scene = try await scene(body)
+        guard isDrawn(scene) else { return scene }
+        let head: SCNScene
+        do { head = try await ownHead(in: looks) } catch { if mustFit { throw error }; return scene }
+        struct Pair: @unchecked Sendable { let body: SCNScene, head: SCNScene, fits: Bool }
+        let pair = Pair(body: scene, head: head, fits: false)
+        let done = await Task.detached(priority: .userInitiated) { Pair(body: pair.body, head: pair.head, fits: KeptHead.put(from: pair.head, on: pair.body)) }.value
+        if mustFit, !done.fits { throw KeptHead.Failure.noFit }
+        return done.body
+    }
+
+    /// Checked before anything is drawn or paid for: a dancer whose head can't be told apart would come back with another face.
+    static func checkHead(of model: ImportedModel) async throws {
+        struct Box: @unchecked Sendable { let scene: SCNScene }
+        let box = Box(scene: try await ownHead(in: [model.url] + (model.wearing.map(model.looks) ?? [])))
+        guard await Task.detached(priority: .userInitiated, operation: { KeptHead.isFound(in: box.scene) }).value else { throw KeptHead.Failure.noHead }
+    }
+
+    /// The first look with a head of its own. An outfit made from drawings only has a borrowed one, and then it's the original's.
+    private static func ownHead(in looks: [URL]) async throws -> SCNScene {
+        for look in looks.dropLast() { if let scene = try? await scene(look), !isDrawn(scene) { return scene } }
+        guard let original = looks.last else { throw Failure.unreadable }
+        return try await scene(original)
+    }
+
+    /// Whether Dancify made this body itself.
+    private static func isDrawn(_ scene: SCNScene) -> Bool { scene.rootNode.name == GLBReader.ours }
 
     /// Reads the scene off the main thread; big models take a second or two.
     static func scene(_ url: URL) async throws -> SCNScene {
