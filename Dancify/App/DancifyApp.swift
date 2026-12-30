@@ -149,7 +149,11 @@ private struct MenuContent: View {
 
     private func toggles(_ specs: [CharacterSpec]) -> some View {
         ForEach(specs) { spec in
-            Toggle(spec.name, isOn: Binding(get: { model.isOnStage(spec.id) }, set: { _ in model.toggle(spec.id) }))
+            if model.needsDownload(spec.id) {
+                Button(model.downloads[spec.id] == nil ? "Download \(spec.name)" : "Stop Downloading \(spec.name)") { model.toggle(spec.id) }
+            } else {
+                Toggle(spec.name, isOn: Binding(get: { model.isOnStage(spec.id) }, set: { _ in model.toggle(spec.id) }))
+            }
         }
     }
 }

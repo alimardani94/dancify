@@ -26,11 +26,11 @@ struct ImportedModel: Codable, Identifiable, Sendable, Equatable {
         var from: String?
     }
 
-    /// Comes with Dancify, rather than from the user.
+    /// One of Dancify’s own, rather than from the user.
     var isBuiltIn: Bool { id.hasPrefix("cast-") }
 
     var folder: URL { ModelLibrary.folder.appending(path: id, directoryHint: .isDirectory) }
-    var url: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "glb") ?? folder : model(of: wearing) }
+    var url: URL { isBuiltIn ? CastFile.folder.appending(path: file) : model(of: wearing) }
     var thumbnail: URL { isBuiltIn ? Bundle.main.url(forResource: id, withExtension: "png") ?? folder : picture(of: wearing) }
 
     /// The files of an outfit, or of the original.

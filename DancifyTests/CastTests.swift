@@ -4,7 +4,7 @@ import Testing
 import simd
 @testable import Dancify
 
-/// The realistic people who come with Dancify, and what is done to make downloads like them usable.
+/// The realistic people Dancify offers, and what is done to make downloads like them usable.
 @MainActor
 @Suite struct CastTests {
     /// Where every point of the model's skin is right now.
@@ -33,12 +33,8 @@ import simd
         }
     }
 
-    @Test func theHemDropsWhenHeldByTheFeet() async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-elara" })?.look else {
-            Issue.record("Missing red dress fixture")
-            return
-        }
-        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+    @Test func theHemDropsWhenHeldByTheFeet() throws {
+        let rig = try ModelRig(scene: SampleBodies.skirted())
         func heights() -> [Float] {
             var values: [Float] = []
             skin(rig.root) { point, bone in
@@ -58,7 +54,7 @@ import simd
         let inverted = heights()
         // The underside is a fan. No centre vertex should spike through the hem.
         var radii: [Float] = []
-        skin(rig.root, restVertex: { hypot($0.x, $0.z) < 0.002 && (0.70...0.76).contains($0.y) }) { point, _ in
+        skin(rig.root, restVertex: { hypot($0.x, $0.z) < 0.2 && $0.y == 73 }) { point, _ in
             let offset = point - rig.solved[.hips]
             radii.append(hypot(offset.x, offset.z))
         }
@@ -175,13 +171,13 @@ import simd
 
     /// Whoever was drawn before, everybody can be seen, hair included.
     @Test func everyoneShowsUpInAnyOrder() async throws {
-        for id in ["cast-officer", "cast-elara", "cast-elara", "cast-officer", "cast-officer", "cast-elara"] {
+        for id in ["cast-officer", "cast-bride", "cast-bride", "cast-officer", "cast-officer", "cast-bride"] {
             guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
             let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
             stage.update(.standing, expression: .neutral, squash: 0, height: 0, dt: 0)
             func picture() throws -> NSBitmapImageRep { try #require(Snapshot.render(stage, side: 256).tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))) }
             let whole = try picture()
-            // Take away what the hair is part of; for Elara that is everything.
+            // Take away what the hair is part of; for the bride that is everything.
             let part = try #require(stage.scene.rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).last)
             part.isHidden = true
             let without = try picture()

@@ -25,6 +25,10 @@ final class AppModel {
     private(set) var isImporting = false
     /// On their way to the desktop, but still being loaded.
     private(set) var arriving: Set<String> = []
+    /// The people from GitHub who are on this Mac, and how much of the others has arrived, from 0 to 1.
+    private(set) var downloaded = CastFile.here
+    private(set) var downloads: [String: Double] = [:]
+    @ObservationIgnored private var fetching: [String: Task<Void, Never>] = [:]
     var showsGuide = false
     /// Set by the menu bar icon as soon as it is there.
     @ObservationIgnored var openGallery: (() -> Void)?
@@ -203,11 +207,43 @@ final class AppModel {
     func isOnStage(_ id: String) -> Bool { onStage.contains(id) }
 
     func toggle(_ id: String) {
-        if isOnStage(id) { remove(id) } else { Task { await add(id) } }
+        if isOnStage(id) { remove(id) } else if needsDownload(id) { fetching[id] == nil ? download(id) : stopDownload(id) } else { Task { await add(id) } }
+    }
+
+    // MARK: People from GitHub
+
+    func needsDownload(_ id: String) -> Bool { CastFile.of(id) != nil && !downloaded.contains(id) }
+
+    /// Gets somebody from GitHub and sends them on stage.
+    func download(_ id: String) {
+        guard fetching[id] == nil, needsDownload(id), let file = CastFile.of(id), let name = cast.first(where: { $0.id == id })?.name else { return }
+        downloads[id] = 0
+        fetching[id] = Task {
+            do {
+                try await file.fetch { part in Task { @MainActor in if self.downloads[id] != nil { self.downloads[id] = part } } }
+                downloaded.insert(id)
+            } catch {
+                if !Task.isCancelled { importError = "\(name) couldn’t be downloaded. \(error.localizedDescription)" }
+            }
+            downloads[id] = nil
+            fetching[id] = nil
+            await add(id)
+        }
+    }
+
+    func stopDownload(_ id: String) { fetching[id]?.cancel() }
+
+    /// Frees the space again. The card stays, for another time.
+    func removeDownload(_ id: String) {
+        guard downloaded.contains(id), let file = CastFile.of(id) else { return }
+        remove(id)
+        if filming == id { filming = nil }
+        do { try FileManager.default.trashItem(at: file.url, resultingItemURL: nil) } catch { importError = error.localizedDescription }
+        downloaded = CastFile.here
     }
 
     func add(_ id: String) async {
-        guard !onStage.contains(id), let spec = cast.first(where: { $0.id == id }) else { return }
+        guard !onStage.contains(id), !needsDownload(id), let spec = cast.first(where: { $0.id == id }) else { return }
         onStage.append(id)
         save("onStage", onStage)
         arriving.insert(id)
@@ -216,6 +252,7 @@ final class AppModel {
         let stage: StageScene
         do { stage = try await self.stage(for: spec) } catch {
             remove(id)
+            downloaded = CastFile.here      // the file may be gone
             importError = "\(spec.name) couldn’t be loaded. \(error.localizedDescription)"
             return
         }

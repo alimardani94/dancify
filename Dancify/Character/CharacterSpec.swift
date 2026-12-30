@@ -63,14 +63,14 @@ struct CharacterSpec: Identifiable, Sendable {
 }
 
 extension CharacterSpec {
-    /// Realistic people, loaded from the files in Cast. A picture next to each file is their gallery portrait.
+    /// Realistic people. Their portraits for the gallery are in Cast; the 3D files are downloaded from GitHub when somebody asks for them.
     static let realistic: [CharacterSpec] = [
         CharacterSpec(
-            id: "cast-elara", name: "Elara", tagline: "Red dress, long hair, no fear",
-            look: .model(ImportedModel(id: "cast-elara", name: "Elara", file: "cast-elara.glb")), signature: .salsa),
+            id: "cast-officer", name: "Officer Vance", tagline: "Arresting moves",
+            look: .model(ImportedModel(id: "cast-officer", name: "Officer Vance", file: "cast-officer.glb")), signature: .disco),
         CharacterSpec(
-            id: "cast-officer", name: "Officer Reed", tagline: "Arresting moves",
-            look: .model(ImportedModel(id: "cast-officer", name: "Officer Reed", file: "cast-officer.glb")), signature: .disco),
+            id: "cast-bride", name: "Bride", tagline: "First dance, every dance",
+            look: .model(ImportedModel(id: "cast-bride", name: "Bride", file: "cast-bride.glb")), signature: .salsa),
     ]
 
     /// Sculpted in code.

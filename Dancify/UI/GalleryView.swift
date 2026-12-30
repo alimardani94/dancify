@@ -142,9 +142,10 @@ private struct DancerCard: View {
     private var isFromPhoto: Bool { if case let .model(m) = spec.look { m.isFromPhoto == true } else { false } }
 
     var body: some View {
-        let isOn = model.isOnStage(spec.id)
+        let isOn = model.isOnStage(spec.id), file = model.needsDownload(spec.id) ? CastFile.of(spec.id) : nil, arrived = model.downloads[spec.id]
+        let detail = file.map { arrived == nil ? "Download, \($0.size)" : "Downloading \($0.size)…" } ?? spec.tagline
         Button { model.toggle(spec.id) } label: {
-            CardFace(title: spec.name, detail: spec.tagline) {
+            CardFace(title: spec.name, detail: detail) {
                 if let image = model.thumbnails[spec.id] {
                     // The pictures leave room for wide moves, which most portraits don't need.
                     Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
@@ -153,6 +154,7 @@ private struct DancerCard: View {
                             // Lifts dark clothes off a dark card.
                             RadialGradient(colors: [.white.opacity(0.22), .clear], center: .center, startRadius: 0, endRadius: 85)
                         }
+                        .opacity(file == nil ? 1 : 0.55)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -163,7 +165,11 @@ private struct DancerCard: View {
             }
             .overlay(alignment: .topTrailing) {
                 Group {
-                    if model.arriving.contains(spec.id) {
+                    if let arrived {
+                        ProgressView(value: arrived).progressViewStyle(.circular).controlSize(.small)
+                    } else if file != nil {
+                        Image(systemName: "arrow.down.circle.fill").symbolRenderingMode(.hierarchical).foregroundStyle(.tint).font(.title3)
+                    } else if model.arriving.contains(spec.id) {
                         ProgressView().controlSize(.small)
                     } else if isOn {
                         Image(systemName: "checkmark.circle.fill")
@@ -177,8 +183,8 @@ private struct DancerCard: View {
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: isHovered)
-        .accessibilityLabel("\(spec.name), \(spec.tagline)")
-        .accessibilityHint(isOn ? "Sends them home" : "Brings them to the desktop")
+        .accessibilityLabel("\(spec.name), \(detail)")
+        .accessibilityHint(arrived != nil ? "Stops the download" : file != nil ? "Downloads them from GitHub and brings them to the desktop" : isOn ? "Sends them home" : "Brings them to the desktop")
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .overlay(alignment: .topLeading) {
             Menu { DancerMenu(spec: spec, asksToDelete: $asksToDelete) } label: { Image(systemName: "ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title3) }
@@ -194,7 +200,7 @@ private struct DancerCard: View {
         } message: {
             Text(isFromPhoto ? "The whole wardrobe goes to the Trash. Making it again would use your OpenAI account again." : "Dancify’s copy goes to the Trash. The file you added it from stays where it is.")
         }
-        .help(isOn ? "Send \(spec.name) home" : "Bring \(spec.name) to the desktop")
+        .help(arrived != nil ? "Stop downloading \(spec.name)" : file != nil ? "Download \(spec.name) from GitHub" : isOn ? "Send \(spec.name) home" : "Bring \(spec.name) to the desktop")
     }
 }
 

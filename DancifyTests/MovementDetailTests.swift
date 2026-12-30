@@ -172,12 +172,8 @@ import simd
         }
     }
 
-    @Test func allRoutinesAndBothFightRolesStayStable() async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-elara" })?.look else {
-            Issue.record("Missing red dress fixture")
-            return
-        }
-        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+    @Test(arguments: [true, false]) func allRoutinesAndBothFightRolesStayStable(inSkirt: Bool) async throws {
+        let rig = try ModelRig(scene: inSkirt ? SampleBodies.skirted() : try await ModelLibrary.scene(CastFile.of("cast-bride")!.url))
         let panels = rig.root.childNodes { n, _ in n.name?.hasPrefix("hem-") == true }
         let joints = try ModelRig.bones(in: rig.root)
         func check(_ p: Pose, start: Bool) -> Bool {
@@ -212,12 +208,8 @@ import simd
         }
     }
 
-    @Test func dressMovesSeparatelyFromTheLegs() async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-elara" })?.look else {
-            Issue.record("Missing red dress fixture")
-            return
-        }
-        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+    @Test func dressMovesSeparatelyFromTheLegs() throws {
+        let rig = try ModelRig(scene: SampleBodies.skirted())
         let panels = rig.root.childNodes { n, _ in n.name?.hasPrefix("hem-") == true }
         #expect(!panels.isEmpty)
         var peak: Float = 0
@@ -246,11 +238,7 @@ import simd
     }
 
     @Test func simpleHandsCurlAndTheShadowFollowsSupport() async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-elara" })?.look else {
-            Issue.record("Missing red dress fixture")
-            return
-        }
-        let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
+        let rig = try ModelRig(scene: try await SampleBodies.simpleHands())
         let added = rig.root.childNodes { n, _ in n.name?.hasPrefix("grip-") == true }
         #expect(added.count == 6)
         let stage = StageScene(rig: rig)

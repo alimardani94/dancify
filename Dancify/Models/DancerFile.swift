@@ -20,7 +20,7 @@ struct DancerFile: Codable, Sendable {
             case .damaged: "The file is damaged, or isn’t a Dancify dancer."
             case .tooNew: "It was made by a newer version of Dancify. Update the app to add it."
             case .tooBig: "The file is too big to be a Dancify dancer."
-            case .builtIn: "The dancers who come with Dancify can’t be shared as a file. Your friends get them with the app."
+            case .builtIn: "Dancify’s own dancers can’t be shared as a file. Your friends can get them in the app."
             }
         }
     }

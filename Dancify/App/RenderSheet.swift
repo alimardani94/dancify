@@ -437,7 +437,7 @@ enum RenderSheet {
         return out
     }
 
-    /// `Dancify --portraits <folder>`: gallery pictures for the people in Cast.
+    /// `Dancify --portraits <folder>`: gallery pictures for the people from GitHub. Like the other drawing tools, it finds them with `--everybody`.
     private static func portraits(to folder: URL) async {
         for spec in CharacterSpec.realistic {
             guard case let .model(model) = spec.look else { continue }
@@ -598,6 +598,11 @@ enum RenderSheet {
             try? await Task.sleep(for: .seconds(1))
             app.tailor.wish = Tailor.ideas[0].wish
             app.makeOutfit()
+        } }
+        // `--get 4` clicks on everybody who has to be downloaded after so many seconds. `--dancers <folder>` has them come from there.
+        if let wait = seconds("--get") { Task {
+            try? await Task.sleep(for: .seconds(wait))
+            for file in CastFile.all { AppModel.shared.download(file.id) }
         } }
         if let wait = seconds("--clip") { Task {
             try? await Task.sleep(for: .seconds(wait))

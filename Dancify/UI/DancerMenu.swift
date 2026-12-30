@@ -7,6 +7,18 @@ struct DancerMenu: View {
     @Binding var asksToDelete: Bool
 
     var body: some View {
+        if model.needsDownload(spec.id) {
+            if model.downloads[spec.id] == nil {
+                Button("Download", systemImage: "arrow.down.circle") { model.download(spec.id) }
+            } else {
+                Button("Stop Downloading", systemImage: "xmark.circle") { model.stopDownload(spec.id) }
+            }
+        } else {
+            actions
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
         let isOn = model.isOnStage(spec.id)
         Button(isOn ? "Send Home" : "Bring to the Desktop", systemImage: isOn ? "house" : "plus") { model.toggle(spec.id) }
         if isOn { Button("Drop from the Top", systemImage: "arrow.down.to.line") { model.drop(spec.id) } }
@@ -27,6 +39,10 @@ struct DancerMenu: View {
             ExportMenu(mine: mine)
             Divider()
             Button("Delete…", systemImage: "trash", role: .destructive) { asksToDelete = true }
+        }
+        if model.downloaded.contains(spec.id) {
+            Divider()
+            Button("Remove Download", systemImage: "trash") { model.removeDownload(spec.id) }
         }
     }
 }

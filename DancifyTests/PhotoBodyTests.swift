@@ -54,9 +54,9 @@ private extension simd_float4x4 {
 @MainActor
 @Suite(.serialized) struct PhotoBodyTests {
     private static var kept: [String: [DancerPrompt.View: CGImage]] = [:]
-    private func views(_ id: String = "cast-elara") async throws -> [DancerPrompt.View: CGImage] {
+    private func views(_ id: String = "cast-officer") async throws -> [DancerPrompt.View: CGImage] {
         if let v = Self.kept[id] { return v }
-        let v = try DrawnViews.draw(try await ModelLibrary.scene(try #require(Bundle.main.url(forResource: id, withExtension: "glb"))))
+        let v = try DrawnViews.draw(try await SampleBodies.measurable(id))
         Self.kept[id] = v
         if let out = ProcessInfo.processInfo.environment["VIEWS"] {
             for (view, image) in v { try png(image).write(to: URL(fileURLWithPath: out).appending(path: "\(id)-\(view.rawValue).png")) }
@@ -77,7 +77,7 @@ private extension simd_float4x4 {
         return try #require(c.makeImage())
     }
 
-    @Test(arguments: ["cast-elara", "cast-officer"])
+    @Test(arguments: SampleBodies.measurable)
     func drawingsBecomeADancer(id: String) async throws {
         let file = URL.cachesDirectory.appending(path: "DancifyTests-\(UUID().uuidString).glb")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -120,7 +120,7 @@ private extension simd_float4x4 {
 
     /// Joints found in the drawing are where the person's own joints are.
     @Test func jointsAreInTheRightPlaces() async throws {
-        let made = try body(try await views()), rig = try ModelRig(scene: try await ModelLibrary.scene(Bundle.main.url(forResource: "cast-elara", withExtension: "glb")!))
+        let made = try body(try await views()), rig = try ModelRig(scene: try await SampleBodies.measurable("cast-officer"))
         func at(_ name: String) throws -> V3 { try #require(made.bones.first { $0.name == "mixamorig_" + name }).at }
         let upper = try distance(at("LeftArm"), at("LeftForeArm")), fore = try distance(at("LeftForeArm"), at("LeftHand"))
         #expect(abs(upper - rig.skeleton.upperArm) < 0.06 && abs(fore - rig.skeleton.foreArm) < 0.06, "\(upper) \(fore), really \(rig.skeleton.upperArm) \(rig.skeleton.foreArm)")

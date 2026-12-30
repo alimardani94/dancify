@@ -65,7 +65,7 @@ import simd
         try later.write(to: file)
         #expect(throws: DancerFile.Failure.tooNew) { try DancerFile(contentsOf: file) }
         #expect(throws: DancerFile.Failure.damaged) { try DancerFile(data: Data("hello".utf8)) }
-        #expect(throws: DancerFile.Failure.builtIn) { try DancerFile(ImportedModel(id: "cast-elara", name: "Elara", file: "cast-elara.glb")) }
+        #expect(throws: DancerFile.Failure.builtIn) { try DancerFile(ImportedModel(id: "cast-bride", name: "Bride", file: "cast-bride.glb")) }
     }
 
     /// An outfit that isn't in the file, or has a made-up name, doesn't come along.
@@ -104,9 +104,8 @@ import simd
     }
 
     /// Dancers without drawings are photographed instead, in a way that can be measured again.
-    @Test(arguments: ["cast-elara", "cast-officer"]) func dancersCanBePhotographedForANewOutfit(id: String) async throws {
-        let url = try #require(Bundle.main.url(forResource: id, withExtension: "glb"))
-        let shots = ReferenceShots.take(try ModelRig(scene: try await ModelLibrary.scene(url)))
+    @Test(arguments: SampleBodies.measurable) func dancersCanBePhotographedForANewOutfit(id: String) async throws {
+        let shots = ReferenceShots.take(try ModelRig(scene: try await SampleBodies.measurable(id)))
         #expect(shots.count == 3)
         let front = try #require(shots[.front].flatMap(Picture.image))
         #expect(front.width == 1600)
@@ -180,11 +179,11 @@ import simd
 /// A change of clothes leaves the head alone.
 @MainActor
 @Suite struct KeptHeadTests {
-    private func url(_ id: String) throws -> URL { try #require(Bundle.main.url(forResource: id, withExtension: "glb")) }
+    private func url(_ id: String) throws -> URL { try #require(CastFile.of(id)).url }
 
     /// Somebody's own pictures made into a body, the way an outfit is.
     private func outfit(of id: String) async throws -> URL {
-        let v = try DrawnViews.draw(try await ModelLibrary.scene(try url(id)))
+        let v = try DrawnViews.draw(try await SampleBodies.measurable(id))
         let file = URL.cachesDirectory.appending(path: "DancifyTests-\(UUID().uuidString).glb")
         try PhotoBody(front: v[.front]!, back: v[.back]!, side: v[.side]!, cell: 0.014, pixelsPerMetre: 300).glb().write(to: file)
         return file
@@ -211,13 +210,13 @@ import simd
     }
     private func apart(_ a: [V3], _ b: [V3]) -> Float { zip(a, b).reduce(0) { $0 + distance($1.0, $1.1) } / Float(a.count) }
 
-    @Test(arguments: ["cast-elara", "cast-officer"]) func theFaceSurvivesNewClothes(id: String) async throws {
+    @Test(arguments: SampleBodies.measurable) func theFaceSurvivesNewClothes(id: String) async throws {
         let file = try await outfit(of: id)
         defer { try? FileManager.default.removeItem(at: file) }
-        let before = try face(try ModelRig(scene: try await ModelLibrary.scene(try url(id))))
+        let before = try face(try ModelRig(scene: try await SampleBodies.measurable(id)))
         let drawn = try face(try ModelRig(scene: try await ModelLibrary.scene(file)))
         let body = try await ModelLibrary.scene(file)
-        #expect(KeptHead.put(from: try await ModelLibrary.scene(try url(id)), on: body))
+        #expect(KeptHead.put(from: try await SampleBodies.measurable(id), on: body))
         let rig = try ModelRig(scene: body), after = try face(rig)
         #expect(apart(before, after) < 0.6 * apart(before, drawn), "\(apart(before, after)) with their own head, \(apart(before, drawn)) without")
 
@@ -234,7 +233,7 @@ import simd
 
     /// Dancers made from photos were drawn themselves, and keep that first head.
     @Test func dancersFromPhotosKeepTheirHeadToo() async throws {
-        let first = try await outfit(of: "cast-elara"), second = try await outfit(of: "cast-officer")
+        let first = try await outfit(of: "stand-in"), second = try await outfit(of: "cast-officer")
         defer { for f in [first, second] { try? FileManager.default.removeItem(at: f) } }
         let own = try face(try ModelRig(scene: try await ModelLibrary.scene(first))), other = try face(try ModelRig(scene: try await ModelLibrary.scene(second)))
         let dressed = try face(try ModelRig(scene: try await ModelLibrary.scene(second, headFrom: [first], mustFit: true)))
@@ -243,14 +242,14 @@ import simd
 
     /// A new outfit fails rather than change somebody's face, and a file that was no drawing is left as it is.
     @Test func nobodyGetsAnotherFace() async throws {
-        let file = try await outfit(of: "cast-elara"), gone = URL.cachesDirectory.appending(path: "DancifyTests-gone.glb")
+        let file = try await outfit(of: "cast-officer"), gone = URL.cachesDirectory.appending(path: "DancifyTests-gone.glb")
         defer { try? FileManager.default.removeItem(at: file) }
         await #expect(throws: (any Error).self) { try await ModelLibrary.scene(file, headFrom: [gone], mustFit: true) }
         #expect(try await !ModelLibrary.scene(file, headFrom: [gone]).rootNode.childNodes.isEmpty, "an outfit from before still opens")
         #expect(!KeptHead.isFound(in: SCNScene()))
-        #expect(KeptHead.isFound(in: try await ModelLibrary.scene(try url("cast-elara"))))
-        let plain = try await ModelLibrary.scene(try url("cast-elara"), headFrom: [gone], mustFit: true)
-        #expect(plain.rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count == (try await ModelLibrary.scene(try url("cast-elara"))).rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count)
+        #expect(KeptHead.isFound(in: try await ModelLibrary.scene(try url("cast-bride"))))
+        let plain = try await ModelLibrary.scene(try url("cast-bride"), headFrom: [gone], mustFit: true)
+        #expect(plain.rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count == (try await ModelLibrary.scene(try url("cast-bride"))).rootNode.childNodes(passingTest: { n, _ in n.skinner != nil }).count)
     }
 
     /// An outfit made over another one takes the head from the first look that has one of its own.
