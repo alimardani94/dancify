@@ -22,6 +22,9 @@ struct CastFile: Identifiable, Equatable, Sendable {
     static let all = [
         CastFile(id: "cast-officer", bytes: 15_200_208, sha256: "eacfa0453b215f192a1fd0c83acfe7339dc089eaeeac2d26c59750257b7ef2e3"),
         CastFile(id: "cast-bride", bytes: 45_020_040, sha256: "b91f39daaeaf8ede2d6f831c0d63953dd1b2fbd49d4bac021989111b7a36ad90"),
+        CastFile(id: "cast-rani", bytes: 58_517_624, sha256: "66eb60ae271a25cde65e536dcb666d6e0ae199651ee2f5028b0058cd56465879"),
+        CastFile(id: "cast-anime", bytes: 8_072_292, sha256: "1f30c1dde5448d84307c3b3602a6dd529c9b98d034f3fbb31b46a8772bb1c55e"),
+        CastFile(id: "cast-vera", bytes: 21_483_748, sha256: "9c49f71f29725bd4f8afd35a72e438dcee9bcdbb99a2455a8fc4493b75cf2c86"),
     ]
     static func of(_ id: String) -> CastFile? { all.first { $0.id == id } }
 

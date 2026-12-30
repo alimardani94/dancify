@@ -13,7 +13,7 @@ struct GalleryView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 200), spacing: 14)], alignment: .leading, spacing: 14) {
                 if !model.imported.isEmpty { yours }
                 Section {
-                    ForEach(CharacterSpec.realistic) { DancerCard(spec: $0) }
+                    ForEach(model.people) { DancerCard(spec: $0) }
                 } header: { SectionTitle("People") }
                 Section {
                     ForEach(CharacterSpec.roster) { DancerCard(spec: $0) }
@@ -29,6 +29,7 @@ struct GalleryView: View {
             .padding(.bottom, 20)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar() }
+        .background { SecretWord { withAnimation { model.saySecretWord() } } }
         .frame(minWidth: 620, minHeight: 440)
         .navigationSubtitle(model.onStage.isEmpty ? "Nobody on the desktop" : "\(model.onStage.count) on the desktop")
         .overlay { if isDropTarget { DropHint() } }

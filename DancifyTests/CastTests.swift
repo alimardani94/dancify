@@ -67,9 +67,9 @@ import simd
         #expect(edge.allSatisfy { abs(settled[$0] - rest[$0]) < 0.005 })
     }
 
-    @Test(arguments: CharacterSpec.realistic.map(\.id))
+    @Test(arguments: CastFile.all.map(\.id))
     func everyoneInTheCastDances(id: String) async throws {
-        let spec = try #require(CharacterSpec.realistic.first { $0.id == id })
+        let spec = try #require((CharacterSpec.realistic + CharacterSpec.hidden).first { $0.id == id })
         guard case let .model(model) = spec.look else { Issue.record("not a model"); return }
         #expect(model.isBuiltIn && NSImage(contentsOf: model.thumbnail) != nil)
         let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
@@ -102,9 +102,9 @@ import simd
     }
 
     /// Arms go up, shoulders with them, and the ribs stay where they are.
-    @Test(arguments: CharacterSpec.realistic.map(\.id))
+    @Test(arguments: CastFile.all.map(\.id))
     func armpitsDoNotStretch(id: String) async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
+        guard case let .model(model)? = (CharacterSpec.realistic + CharacterSpec.hidden).first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
         let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
         var spine: [SCNNode] = []
         for n in sequence(first: joints[.chest]!, next: \.parent) { spine.append(n); if n === joints[.hips]! { break } }
@@ -125,7 +125,7 @@ import simd
 
     /// Looking down moves the chin, not the skin inside the collar: that would come out through it.
     @Test func theNeckStaysInItsCollar() async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == "cast-officer" })?.look else { Issue.record("not a model"); return }
+        guard case let .model(model)? = (CharacterSpec.realistic + CharacterSpec.hidden).first(where: { $0.id == "cast-officer" })?.look else { Issue.record("not a model"); return }
         let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url))
         func has(_ names: Set<String>) -> (SCNNode) -> Bool { { n in n.geometry?.materials.contains { names.contains($0.name ?? "") } ?? false } }
         // The turtleneck.
@@ -172,7 +172,7 @@ import simd
     /// Whoever was drawn before, everybody can be seen, hair included.
     @Test func everyoneShowsUpInAnyOrder() async throws {
         for id in ["cast-officer", "cast-bride", "cast-bride", "cast-officer", "cast-officer", "cast-bride"] {
-            guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
+            guard case let .model(model)? = (CharacterSpec.realistic + CharacterSpec.hidden).first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
             let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
             stage.update(.standing, expression: .neutral, squash: 0, height: 0, dt: 0)
             func picture() throws -> NSBitmapImageRep { try #require(Snapshot.render(stage, side: 256).tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))) }
@@ -187,9 +187,9 @@ import simd
         }
     }
 
-    @Test(arguments: CharacterSpec.realistic.map(\.id), [Joint.head, .chest, .handL, .footR])
+    @Test(arguments: CastFile.all.map(\.id), [Joint.head, .chest, .handL, .footR])
     func everyoneInTheCastAnswersATouch(id: String, joint: Joint) async throws {
-        guard case let .model(model)? = CharacterSpec.realistic.first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
+        guard case let .model(model)? = (CharacterSpec.realistic + CharacterSpec.hidden).first(where: { $0.id == id })?.look else { Issue.record("not a model"); return }
         let rig = try ModelRig(scene: try await ModelLibrary.scene(model.url)), joints = try ModelRig.bones(in: rig.root)
         var sim = BodySim(skeleton: rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(700, 0), seed: 2), calm = sim, most: Float = 0
         for f in 0..<110 {

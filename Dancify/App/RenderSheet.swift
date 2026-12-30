@@ -439,7 +439,7 @@ enum RenderSheet {
 
     /// `Dancify --portraits <folder>`: gallery pictures for the people from GitHub. Like the other drawing tools, it finds them with `--everybody`.
     private static func portraits(to folder: URL) async {
-        for spec in CharacterSpec.realistic {
+        for spec in CharacterSpec.realistic + CharacterSpec.hidden {
             guard case let .model(model) = spec.look else { continue }
             do {
                 let stage = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(model.url)))
@@ -602,8 +602,20 @@ enum RenderSheet {
         // `--get 4` clicks on everybody who has to be downloaded after so many seconds. `--dancers <folder>` has them come from there.
         if let wait = seconds("--get") { Task {
             try? await Task.sleep(for: .seconds(wait))
-            for file in CastFile.all { AppModel.shared.download(file.id) }
+            for spec in AppModel.shared.people { AppModel.shared.download(spec.id) }
         } }
+        // `--secret 3,20` types the secret word in the gallery at those seconds.
+        if let i = args.firstIndex(of: "--secret"), i + 1 < args.count {
+            for at in args[i + 1].split(separator: ",").compactMap({ Double($0) }) { Task {
+                try? await Task.sleep(for: .seconds(at))
+                guard let window = NSApp.windows.first(where: { $0.title == "Dancify" }) else { return }
+                for letter in SecretWord.word {
+                    guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                                     characters: String(letter), charactersIgnoringModifiers: String(letter), isARepeat: false, keyCode: 0) else { continue }
+                    NSApp.postEvent(key, atStart: false)
+                }
+            } }
+        }
         if let wait = seconds("--clip") { Task {
             try? await Task.sleep(for: .seconds(wait))
             AppModel.shared.openClipMaker(CharacterSpec.roster[0].id)

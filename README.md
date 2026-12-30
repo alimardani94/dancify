@@ -11,7 +11,7 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 ## Features
 
 - **Dances to your music.** Listens to the Mac's sound output, so it works with any player. It follows the beat, tempo, drums and mood, and notices drops and quiet passages.
-- **19 dancers.** 17 characters modelled in code come with the app. Two realistic people, Officer Vance and Bride, are one click away in the gallery.
+- **20 dancers.** 17 characters modelled in code come with the app. Three realistic people, Officer Vance, Bride and Rani, are one click away in the gallery.
 - **71 moves in 15 styles:** pop and club, hip-hop, breakdancing, popping, locking and krump, disco and retro, K-pop, Afrobeats, Latin, swing and Lindy Hop, flamenco, Bollywood, classical Indian, folk, Arabic and Persian.
 - **The splits and a pole.** They slide all the way down into the splits, sideways and front to back. Now and then a pole comes up out of the floor for a whole routine: Chair Spin, Fireman Spin, a climb, a Pole Sit, hanging upside down by the knees, and splits on the floor. A second one is mostly upside down: Martini Spin, Straddle Spin, Invert, Outside Leg Hang, Inverted Crucifix, and the Superman.
 - **Recognises rhythms.** It picks out Arabic (maqsum, baladi, saidi), the Persian 6/8, reggaeton and swing by itself, and switches to matching moves. Choose any other style yourself.
@@ -98,14 +98,15 @@ Dance style and size are at the bottom of the gallery. For everything else, open
 - opening at login
 - looking for new versions
 
-## Officer Vance and Bride
+## Officer Vance, Bride and Rani
 
-These two aren't part of the app, which keeps it small. Click their card in the gallery and Dancify downloads them from this repository, checks that the file is the right one, and brings them to your desktop. Click again while it is downloading to stop.
+These three aren't part of the app, which keeps it small. Click their card in the gallery and Dancify downloads them from this repository, checks that the file is the right one, and brings them to your desktop. Click again while it is downloading to stop.
 
 | Dancer | Download |
 | --- | --- |
 | Officer Vance | 15 MB |
 | Bride | 45 MB |
+| Rani | 59 MB |
 
 They are kept in `~/Library/Application Support/Dancify/Cast`, so this happens only once. To free the space, point at the card, click **…** and choose **Remove Download**. If you had Officer Reed from an earlier version, that is Officer Vance now, and needs downloading once.
 
@@ -145,7 +146,7 @@ This works like making a dancer from a photo, with the same OpenAI key: three dr
 - **Pictures of the dancer go to OpenAI**: their drawings, or if they have none, pictures Dancify takes of them. Only do this with yourself, or with adults who agreed to it.
 - **The clothes are always ordinary, complete ones.** Dancify asks for nothing see-through or revealing.
 - **The face stays the same.** Only the clothes and body come from the new drawings; the dancer keeps their own head and hair, and gets a hat on top if you ask for one. New glasses, make-up or hairstyles don't show.
-- **Officer Vance and Bride** have no wardrobe and can't be shared. The licence of one rules out AI, and that of the other isn't confirmed.
+- **Officer Vance, Bride and Rani** have no wardrobe and can't be shared. The licence of one rules out AI, and those of the others aren't confirmed.
 
 ## Sharing dancers and clips
 
@@ -189,12 +190,12 @@ Once a day, Dancify asks GitHub whether there is a newer version, and a dancer t
 | `Dancify/Character` | The characters modelled in code, skeleton, and hair |
 | `Dancify/Create` | Making a dancer from photos and new outfits: the OpenAI client, the prompts, and the 3D body |
 | `Dancify/Clip` | Filming a dancer: the backgrounds, and writing videos, GIFs and pictures |
-| `Dancify/Models` | Downloading Officer Vance and Bride, loading models, fitting them to the dancers' skeleton, `.dancer` files, and recorded dances |
+| `Dancify/Models` | Downloading people from GitHub, loading models, fitting them to the dancers' skeleton, `.dancer` files, and recorded dances |
 | `Dancify/Stage` | The transparent windows, drawing, falling, landing on each other, dragging, gestures and party lights |
 | `Dancify/Day` | The focus timer, meetings, new versions, and what day it is |
 | `Dancify/News` | Following Claude Code, Codex and other apps, and the speech bubble |
 | `Dancify/UI`, `Dancify/App` | The gallery, settings, menu bar and app setup |
-| `Dancify/Cast` | The gallery pictures of Officer Vance and Bride |
+| `Dancify/Cast` | The gallery pictures of the people who are downloaded |
 | `Dancers` | Their 3D files. Not part of the build: the app downloads them from here |
 
 Each move is a function from the beat to a pose, so everything stays on the beat at any tempo.
@@ -214,12 +215,12 @@ Debug builds can draw contact sheets of every character and move:
 build/Build/Products/Debug/Dancify.app/Contents/MacOS/Dancify --render-sheet ~/Desktop/sheets
 ```
 
-Add `--everybody` to include Officer Vance and Bride, straight from `Dancers`.
+Add `--everybody` to include the people who are downloaded, straight from `Dancers`.
 
 ### Adding a dancer to download
 
-1. Put the `.glb` in `Dancers`, and a 512 × 512 picture with the same name in `Dancify/Cast`. `--portraits <folder> --everybody` can draw the picture.
-2. Add them to `CharacterSpec.realistic`, and their size and SHA-256 to `CastFile.all`.
+1. Run `swift tools/pack-dancer.swift Some.dancer Dancers/cast-some.glb`, which also makes oversized textures smaller. Put a 512 × 512 picture with the same name in `Dancify/Cast`. `--portraits <folder> --everybody` can draw the picture.
+2. Add them to `CharacterSpec.realistic`, and the size and SHA-256 it printed to `CastFile.all`.
 3. Push the file to `main` before you release the app.
 
 Never change or remove a file that is already there. Versions of Dancify that people have installed look for exactly that one, so give a new file a new name.
@@ -260,6 +261,7 @@ The models in `Dancers` were made by other people and aren't covered by any lice
 | --- | --- | --- |
 | Officer Vance | "High-Quality Female Character Model Rigged", CGTrader | Listed as Royalty Free (no AI) |
 | Bride | "White Wedding Dress" | Not confirmed |
+| Rani | "Rani Flow" | Not confirmed |
 
 Officer Vance's hair was made for this project and isn't part of the original model.
 

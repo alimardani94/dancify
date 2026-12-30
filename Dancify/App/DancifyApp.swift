@@ -121,7 +121,7 @@ private struct MenuContent: View {
         Divider()
         Menu("Dancers") {
             if !model.imported.isEmpty { Section("Added by You") { toggles(model.imported.map(\.spec)) } }
-            Section("People") { toggles(CharacterSpec.realistic) }
+            Section("People") { toggles(model.people) }
             Section("Characters") { toggles(CharacterSpec.roster) }
         }
         StylePicker()

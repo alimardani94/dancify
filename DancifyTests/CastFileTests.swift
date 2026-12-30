@@ -54,7 +54,7 @@ import os
 
     /// What the app asks for is what is in the repository, and none of it is in the app.
     @MainActor @Test func theListMatchesTheRepository() throws {
-        #expect(CastFile.all.map(\.id) == CharacterSpec.realistic.map(\.id))
+        #expect(CastFile.all.map(\.id) == (CharacterSpec.realistic + CharacterSpec.hidden).map(\.id))
         for file in CastFile.all {
             let data = try Data(contentsOf: file.url, options: .mappedIfSafe)
             #expect(Int64(data.count) == file.bytes && SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == file.sha256, "\(file.id)")

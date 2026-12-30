@@ -71,6 +71,19 @@ extension CharacterSpec {
         CharacterSpec(
             id: "cast-bride", name: "Bride", tagline: "First dance, every dance",
             look: .model(ImportedModel(id: "cast-bride", name: "Bride", file: "cast-bride.glb")), signature: .salsa),
+        CharacterSpec(
+            id: "cast-rani", name: "Rani", tagline: "Coins that keep the beat",
+            look: .model(ImportedModel(id: "cast-rani", name: "Rani", file: "cast-rani.glb")), signature: .hipCircles),
+    ]
+
+    /// Only in the gallery for those who know the secret word.
+    static let hidden: [CharacterSpec] = [
+        CharacterSpec(
+            id: "cast-anime", name: "Anime", tagline: "Now you see her",
+            look: .model(ImportedModel(id: "cast-anime", name: "Anime", file: "cast-anime.glb")), signature: .groove),
+        CharacterSpec(
+            id: "cast-vera", name: "Vera", tagline: "You found her",
+            look: .model(ImportedModel(id: "cast-vera", name: "Vera", file: "cast-vera.glb")), signature: .bodyWave),
     ]
 
     /// Sculpted in code.

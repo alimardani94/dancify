@@ -44,7 +44,10 @@ final class AppModel {
     /// Whose wardrobe is open, and who is being filmed.
     var editing: String?
     var filming: String?
-    var cast: [CharacterSpec] { imported.map(\.spec) + CharacterSpec.realistic + CharacterSpec.roster }
+    var cast: [CharacterSpec] { imported.map(\.spec) + people + CharacterSpec.roster }
+    var people: [CharacterSpec] { CharacterSpec.realistic + (showsHidden ? CharacterSpec.hidden : []) }
+    /// Whether the secret word was said.
+    private(set) var showsHidden: Bool { didSet { save("showsHidden", showsHidden) } }
     var isHidden = false { didSet { showOrHide() } }
     /// Set while the dancers keep out of the way by themselves.
     private(set) var pause: PauseReason? { didSet { if pause != oldValue { showOrHide() } } }
@@ -116,6 +119,7 @@ final class AppModel {
         climbsIcons = d.bool(forKey: "climbsIcons")
         partyLights = d.bool(forKey: "partyLights")
         noticesDay = d.bool(forKey: "noticesDay")
+        showsHidden = d.bool(forKey: "showsHidden")
         style = MusicStyle(rawValue: d.string(forKey: "style") ?? "")
         facings = (d.dictionary(forKey: "facings") as? [String: Double])?.mapValues(Float.init) ?? [:]
     }
@@ -208,6 +212,19 @@ final class AppModel {
 
     func toggle(_ id: String) {
         if isOnStage(id) { remove(id) } else if needsDownload(id) { fetching[id] == nil ? download(id) : stopDownload(id) } else { Task { await add(id) } }
+    }
+
+    /// Brings in the hidden dancers, or sends them away. What was downloaded stays for the next time.
+    func saySecretWord() {
+        if showsHidden {
+            for spec in CharacterSpec.hidden {
+                stopDownload(spec.id)
+                remove(spec.id)
+                if filming == spec.id { filming = nil }
+            }
+        }
+        showsHidden.toggle()
+        if showsHidden { Task { for spec in CharacterSpec.hidden { await prepareThumbnail(spec.id) } } }
     }
 
     // MARK: People from GitHub
