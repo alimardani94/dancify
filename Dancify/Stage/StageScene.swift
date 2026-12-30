@@ -34,6 +34,8 @@ final class StageScene {
     let cameraNode = SCNNode()
     let rig: any Rig
     private let shadow = SCNNode()
+    private let floorShadows = SCNNode()
+    private let contacts: [Joint: SCNNode] = [.footL: SCNNode(), .footR: SCNNode(), .handL: SCNNode(), .handR: SCNNode()]
     private lazy var chair = makeChair()
     private lazy var props = PropBox(in: scene.rootNode)
     private lazy var pole = makePole()
@@ -52,7 +54,7 @@ final class StageScene {
     /// Set while there is a party, and kept up with the music.
     var party: PartyBeat?
     /// Neither shadow nor glow, for a GIF without a background: it can't hold anything half see-through.
-    var hidesFloor = false { didSet { if hidesFloor != oldValue { shadow.isHidden = hidesFloor; lights.hidesPool = hidesFloor } } }
+    var hidesFloor = false { didSet { if hidesFloor != oldValue { floorShadows.isHidden = hidesFloor; lights.hidesPool = hidesFloor } } }
 
     convenience init(_ character: CharacterMesh) { self.init(rig: CharacterRig(character)) }
 
@@ -103,11 +105,16 @@ final class StageScene {
         m.diffuse.contents = Self.blob
         m.writesToDepthBuffer = false
         plane.materials = [m]
-        shadow.geometry = plane
-        shadow.simdOrientation = .turn(pitch: -90)
-        shadow.castsShadow = false
-        shadow.renderingOrder = -1
-        scene.rootNode.addChildNode(shadow)
+        for n in [shadow] + Array(contacts.values) {
+            n.geometry = plane
+            n.simdOrientation = .turn(pitch: -90)
+            n.castsShadow = false
+            n.renderingOrder = -1
+            n.isHidden = n !== shadow
+            floorShadows.addChildNode(n)
+        }
+        for (joint, n) in contacts { n.name = "contact-\(joint)" }
+        scene.rootNode.addChildNode(floorShadows)
     }
 
     /// `height` is how far above the floor the dancer's feet are, in metres.
@@ -122,21 +129,58 @@ final class StageScene {
         // A bandaged head has no room for one.
         let hat = injury?.part == .head ? nil : hat
         if hat != nil || wearsHat { hats.place(hat, on: rig.skeleton, brow: rig.brow, solved: s); wearsHat = hat != nil }
-        let points = [s[.hips], s[.footL], s[.footR], s[.head]]
-        let low = points.filter { $0.y < 0.55 }
-        let xs = (low.isEmpty ? points : low).map(\.x), zs = (low.isEmpty ? points : low).map(\.z)
-        let w = max(0.30, xs.max()! - xs.min()!) + 0.42
-        shadow.simdPosition = V3((xs.max()! + xs.min()!) / 2, 0.001, (zs.max()! + zs.min()!) / 2)
-        shadow.simdScale = V3(w, 0.46, 1)
-        let lift = height + max(0, min(s[.footL].y, s[.footR].y) - 0.1)
-        shadow.opacity = CGFloat(max(0, 1 - lift * 2.2))
+        let support = placeShadows(s, pose, height: height)
         if party != nil || isLit {
             // The white light steps back, or it would wash the colours out.
             key.intensity = party == nil ? 820 : 520
-            lights.update(party, at: V3(shadow.simdPosition.x, 0, shadow.simdPosition.z), share: Float(shadow.opacity))
+            lights.update(party, at: V3(shadow.simdPosition.x, 0, shadow.simdPosition.z), share: support)
             isLit = party != nil
         }
         if isRaining { isRaining = confetti.update(dt) }
+    }
+
+    /// A broad penumbra under the body and tighter contact at each palm or shoe.
+    /// Height fades each limb independently, so a kick leaves the standing foot grounded.
+    private func placeShadows(_ s: SolvedPose, _ pose: Pose, height: Float) -> Float {
+        floorShadows.simdPosition = rig.root.simdPosition * V3(1, 0, 1)
+        let scale = rig.skeleton.hipHeight / Skeleton.referenceHipHeight
+        let lift = max(0, height)
+        var pressure: Float = 0, sum: Float = 0.05
+        var centre = s[.hips] * sum
+        for (joint, n) in contacts {
+            let foot = joint == .footL || joint == .footR
+            let facing = foot ? s.rotation[joint.rawValue] : Quat.turn(yaw: pose.spin + (joint == .handL ? 10 : -10))
+            let forward = facing.act(V3(0, 0, 1))
+            let gap = max(0, s[joint].y - (foot ? rig.skeleton.ankle : rig.skeleton.palmHeight * scale)) + lift
+            let load = (foot ? 1 : pose.palms) * (1 - smooth(gap / (0.19 * scale)))
+            n.isHidden = load <= 0.001
+            guard !n.isHidden else { continue }
+            let spread = min(0.15, gap)
+            let at = s[joint] + forward * ((foot ? 0.052 : 0.065) * scale)
+            n.simdPosition = V3(at.x, 0.002, at.z)
+            n.simdOrientation = Quat(angle: atan2(forward.x, forward.z), axis: V3(0, 1, 0)) * .turn(pitch: -90)
+            n.simdScale = V3((foot ? 0.19 : 0.15) * scale + spread,
+                             (foot ? 0.39 : 0.26) * scale + spread, 1)
+            n.opacity = CGFloat(load * 0.88)
+            centre += at * load
+            sum += load
+            pressure = max(pressure, load)
+        }
+        // Smoothly pass support to the back and pelvis during spins and falls.
+        for j in [Joint.hips, .chest, .head] {
+            let load = 1 - smooth((s[j].y + lift - 0.13 * scale) / (0.39 * scale))
+            centre += s[j] * load
+            sum += load
+            pressure = max(pressure, load)
+        }
+        centre /= sum
+        let width = min(1.3, max(0.62, 0.45 + abs(s[.footL].x - s[.footR].x)))
+        let heightAboveFloor = max(0, min(s[.footL].y, s[.footR].y) - rig.skeleton.ankle) + lift
+        let shade = max(pressure, 1 - smooth(heightAboveFloor / 0.52))
+        shadow.simdPosition = V3(centre.x, 0.001, centre.z)
+        shadow.simdScale = V3(width, 0.52, 1)
+        shadow.opacity = CGFloat(0.62 * shade)
+        return shade
     }
 
     /// Confetti all over.

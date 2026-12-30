@@ -51,6 +51,10 @@ struct NaturalMotion: Sendable {
     /// Seconds to look ahead, so that what trails behind still lands on the beat.
     static let lead = 0.035
 
+    /// Let a turn start at the hips. Use a direction rather than a yaw angle so a
+    /// turn across 360 degrees doesn't kick the shoulders in the opposite direction.
+    private var pelvis: Spring?
+    private var facing: Spring?
     private var handL: Spring?
     private var handR: Spring?
     private var elbowL = Elbow(.hanging)
@@ -62,35 +66,72 @@ struct NaturalMotion: Sendable {
     init(seed: UInt64) { time = Float(seed % 211) }
 
     /// Forgets the motion so far, for when something other than dancing moved the body.
-    mutating func reset() { handL = nil; handR = nil }
+    mutating func reset() {
+        handL = nil; handR = nil
+        pelvis = nil; facing = nil
+    }
+
+    private mutating func counterbalance(_ p: inout Pose, support: Float, snappy: Bool, dt: Float) {
+        let turn = Quat.turn(yaw: p.spin) * p.hips
+        let forward = turn.act(V3(0, 0, 1))
+        guard var centre = pelvis, var direction = facing, support > 0, dt > 0, dt < 0.12,
+              distance(centre.value, p.hipsPosition) < 0.35 else {
+            pelvis = Spring(value: p.hipsPosition)
+            facing = Spring(value: forward)
+            return
+        }
+        centre.follow(p.hipsPosition, stiffness: 25, damping: 0.84, dt)
+        direction.follow(forward, stiffness: 31, damping: 0.86, dt)
+        pelvis = centre
+        facing = direction
+
+        // Counter the lateral transfer with a small bend through the lower spine.
+        // The head compensates for part of the lean, keeping the gaze steadier.
+        let lag = p.hips.inverse.act(centre.value - p.hipsPosition)
+        let gain: Float = support * (snappy ? 0.38 : 1)
+        let roll = -gain * min(3.8, max(-3.8, lag.x * 58))
+        let pitch = gain * min(2.6, max(-2.6, lag.z * 45))
+        let twist = gain * min(6, max(-6, cross(forward, direction.value).y * 16))
+        p.spine = p.spine * .turn(pitch: pitch, yaw: twist * 0.4, roll: roll)
+        p.chest = p.chest * .turn(yaw: twist * 0.6)
+        p.head = p.head * .turn(pitch: -pitch * 0.6, yaw: -twist * 0.35, roll: -roll * 0.65)
+    }
 
     mutating func apply(_ target: Pose, feel: MusicFeel, isSnappy: Bool, isRecorded: Bool = false, _ dt: Float) -> Pose {
         time += dt
         var p = target
         // A real dancer already has weight and follow-through; only smooth the joins.
-        if isRecorded { p.keepFeetDown(); return settle(p, hands: 60, damping: 1, elbows: 40, chest: 90, head: 60, dt) }
+        if isRecorded {
+            pelvis = nil; facing = nil
+            p.keepFeetDown()
+            return settle(p, hands: 60, damping: 1, elbows: 40, chest: 90, head: 60, dt)
+        }
 
-        // Knees give and the head nods on each kick; hats flick the shoulders.
-        p.hipsPosition.y -= 0.020 * feel.kick
-        p.spine = p.spine * .turn(pitch: 2.5 * feel.kick)
-        p.head = p.head * .turn(pitch: 5 * feel.kick)
-        p.armL.hand.y += 0.018 * feel.hat
-        p.armR.hand.y += 0.018 * feel.hat
+        // A freeze, inversion or pole hold gets its balance from the choreography.
+        let up = p.hips.act(V3(0, 1, 0)).y
+        let upright = smooth((up - 0.15) / 0.55) * (1 - max(p.palms, p.pole.amount))
+        let planted = 1 - smooth((min(p.footL.position.y, p.footR.position.y) - Skeleton.ankleHeight - 0.025) / 0.08)
+        let support = planted * upright
+        p.hipsPosition.y -= 0.020 * feel.kick * support
+        p.spine = p.spine * .turn(pitch: 2.5 * feel.kick * support)
+        p.head = p.head * .turn(pitch: 5 * feel.kick * upright)
+        p.armL.hand.y += 0.018 * feel.hat * upright
+        p.armR.hand.y += 0.018 * feel.hat * upright
 
         // Nobody holds their head perfectly still or repeats a move exactly.
-        let drift = sin(time * 0.61) * sin(time * 0.37 + 1), nod = sin(time * 0.83 + 2)
+        let drift = sin(time * 0.61) * sin(time * 0.37 + 1) * upright, nod = sin(time * 0.83 + 2) * upright
         p.head = .turn(pitch: 1.5 * nod, yaw: 7 * drift, roll: 1.5 * drift) * p.head
         p.chest = p.chest * .turn(yaw: 2 * drift, roll: 0.8 * nod)
 
         // The body leans over whichever foot is carrying it.
         let left = p.footL.position, right = p.footR.position
         let lifted = left.y - right.y
-        // On a pole the hands carry it.
-        let carry = smooth(abs(lifted) / 0.12) * 0.30 * (1 - max(p.pole.left.amount, p.pole.right.amount))
+        let carry = smooth(abs(lifted) / 0.12) * 0.30 * support
         let over = lifted > 0 ? right : left
         p.hipsPosition.x += (over.x - p.hipsPosition.x) * carry
         p.hipsPosition.z += (over.z - p.hipsPosition.z) * carry * 0.6
-        p.keepFeetDown()
+        if support > 0 { p.keepFeetDown() }
+        counterbalance(&p, support: support, snappy: isSnappy, dt: dt)
 
         return isSnappy ? settle(p, hands: 70, damping: 1, elbows: 45, chest: 90, head: 90, dt)
             : settle(p, hands: 27, damping: 0.68, elbows: 20, chest: 38, head: 20, dt)
@@ -110,14 +151,15 @@ struct NaturalMotion: Sendable {
         }
         handL!.follow(p.armL.hand, stiffness: w, damping: z, dt)
         handR!.follow(p.armR.hand, stiffness: w, damping: z, dt)
-        p.armL.hand = handL!.value
-        p.armR.hand = handR!.value
+        p.armL.hand = mix(handL!.value, target.armL.hand, t: target.palms)
+        p.armR.hand = mix(handR!.value, target.armR.hand, t: target.palms)
         p.armL.elbow = elbowL.follow(p.armL, stiffness: elbows, dt)
         p.armR.elbow = elbowR.follow(p.armR, stiffness: elbows, dt)
         chest = simd_slerp(chest, p.chest, 1 - exp(-dt * c)).normalized
         head = simd_slerp(head, p.head, 1 - exp(-dt * h)).normalized
-        p.chest = chest
-        p.head = head
+        let anchored = max(target.palms, target.pole.amount)
+        p.chest = simd_slerp(chest, target.chest, anchored)
+        p.head = simd_slerp(head, target.head, anchored)
         return p
     }
 }

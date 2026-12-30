@@ -8,7 +8,10 @@ import simd
 @MainActor
 struct LooseParts {
     /// A model's own bones for something that dangles.
-    private struct Chain { var nodes: [SCNNode], rest: [Quat], anchor: Int }
+    private struct Chain {
+        var nodes: [SCNNode], rest: [Quat], anchor: Int
+        var hair: Bool, skirt: Bool
+    }
 
     private var root: SCNNode?
     /// Body parts things hang from, with the inverse of where each was at rest.
@@ -16,6 +19,7 @@ struct LooseParts {
     private var chains: [Chain] = []
     private var strands: [[SCNNode]] = []
     private var motion: HairMotion?
+    private var hems: [HemMotion] = []
 
     init() {}
 
@@ -31,12 +35,32 @@ struct LooseParts {
         func dangles(_ n: SCNNode) -> Bool {
             guard n.geometry == nil, !body.contains(ObjectIdentifier(n)) else { return false }
             let name = ModelRig.plainName(n.name ?? "")
-            return ["hair", "ponytail", "pigtail", "braid", "skirt", "cape", "cloak", "scarf", "ribbon", "tassel", "coattail", "earring"].contains(where: name.contains)
+            return Self.isSkirt(n) || ["hair", "ponytail", "pigtail", "braid", "cape", "cloak", "scarf", "ribbon", "tassel", "coattail", "earring"].contains(where: name.contains)
         }
-        for node in content.childNodes(passingTest: { n, _ in dangles(n) && n.parent.map(dangles) != true }).prefix(40) {
-            // Follow it down to its tip.
-            var nodes = [node]
-            while let next = nodes.last!.childNodes.first(where: { $0.geometry == nil }) { nodes.append(next) }
+        // A common waistband can have several children. Leave the shared fork fixed
+        // and drive each path below it once. A mesh holder alone isn't a bone.
+        let used = Set(skinned.flatMap { $0.skinner?.bones ?? [] }.map(ObjectIdentifier.init))
+        var paths: [([SCNNode], Bool, Bool)] = []
+        func gather(_ start: SCNNode, hair: Bool, skirt: Bool) {
+            var nodes = [start]
+            while paths.count < 48 {
+                let children = nodes.last!.childNodes.filter { $0.geometry == nil && !body.contains(ObjectIdentifier($0)) }
+                if children.count > 1 {
+                    for child in children { gather(child, hair: hair, skirt: skirt) }
+                    return
+                }
+                guard let child = children.first else { break }
+                nodes.append(child)
+            }
+            if nodes.contains(where: { used.contains(ObjectIdentifier($0)) }) { paths.append((nodes, hair, skirt)) }
+        }
+        for node in content.childNodes(passingTest: { n, _ in dangles(n) }) {
+            let ancestors = sequence(first: node, next: \.parent).dropFirst()
+            guard !ancestors.contains(where: dangles), paths.count < 48 else { continue }
+            gather(node, hair: ancestors.contains(head) && !Self.isSkirt(node), skirt: Self.isSkirt(node))
+        }
+        for (nodes, hair, skirt) in paths {
+            let node = nodes[0]
             var line = nodes.map { point($0) }
             // The last bone has nothing to point at, so it carries on in the same direction.
             let end = nodes.count > 1 ? line[line.count - 1] - line[line.count - 2] : V3(0, -0.08, 0)
@@ -44,23 +68,35 @@ struct LooseParts {
             guard let parent = node.parent, zip(line, line.dropFirst()).allSatisfy({ distance($0, $1) > 0.004 }) else { continue }
             var anchor = anchors.firstIndex { $0.node === parent }
             if anchor == nil { anchor = anchors.count; anchors.append((parent, place(parent).inverse)) }
-            chains.append(Chain(nodes: nodes, rest: nodes.map { Self.turn(place($0)) }, anchor: anchor!))
+            chains.append(Chain(nodes: nodes, rest: nodes.map { Self.turn(place($0)) }, anchor: anchor!, hair: hair, skirt: skirt))
             lines.append(line)
         }
 
         // Only look for glued-down hair when the model has no hair bones of its own.
-        let hasHairBones = chains.contains { $0.anchor == 0 }
+        let hasHairBones = chains.contains { $0.hair }
         if !hasHairBones, let found = Self.detachHair(skinned, head: head, headAt: rest[.head]!, size: headSize, root: root) {
             strands = found.bones
             lines += found.strands.chains
         }
+        // Never put a second rig over an authored skirt.
+        if !chains.contains(where: { $0.skirt }) {
+            let centre = (rest[.legL]! + rest[.legR]!) * 0.5
+            hems = skinned.compactMap { HemMotion(node: $0, centre: centre, root: root) }
+        }
         guard !lines.isEmpty else { return }
         motion = HairMotion(rest: lines, spine: [rest[.hips]!, rest[.spine]!, rest[.chest]!, rest[.neck]!], skull: rest[.head]! + V3(0, 0.12 * headSize, 0), together: strands.count,
-                            isHair: chains.map { $0.anchor == 0 } + strands.map { _ in true })
+                            isHair: chains.map { $0.hair } + strands.map { _ in true })
+    }
+
+    private static func isSkirt(_ node: SCNNode) -> Bool {
+        let name = ModelRig.plainName(node.name ?? "")
+        return ["skirt", "dress", "gown"].contains(where: name.contains)
     }
 
     mutating func update(_ solved: SolvedPose, _ skeleton: Skeleton, travel: V3, dt: Float) {
-        guard motion != nil, let root else { return }
+        guard let root else { return }
+        for i in hems.indices { hems[i].update(solved, root: root, travel: travel, dt: dt) }
+        guard motion != nil else { return }
         let moved = anchors.map { root.simdConvertTransform(matrix_identity_float4x4, from: $0.node) * $0.undo }
         let placed = motion!.update(anchors: chains.map { moved[$0.anchor] } + strands.map { _ in moved[0] }, spine: HairMotion.spine(solved),
                                     skull: HairMotion.skull(solved, skeleton), chest: solved.rotation[Joint.chest.rawValue], travel: travel, dt: dt)
@@ -213,8 +249,13 @@ struct LooseParts {
                 indices.append(b); weights.append(v.sum() > 0 ? v / v.sum() : SIMD4(1, 0, 0, 0))
             }
         } }
+        replaceSkin(s.node, s.geometry, old, all, binds.map { NSValue(scnMatrix4: SCNMatrix4($0)) }, weights, indices)
+    }
+
+    static func replaceSkin(_ node: SCNNode, _ geometry: SCNGeometry, _ old: SCNSkinner,
+                            _ bones: [SCNNode], _ binds: [NSValue], _ weights: [SIMD4<Float>], _ indices: [SIMD4<UInt16>]) {
         let new = SCNSkinner(
-            baseGeometry: s.geometry, bones: all, boneInverseBindTransforms: binds.map { NSValue(scnMatrix4: SCNMatrix4($0)) },
+            baseGeometry: geometry, bones: bones, boneInverseBindTransforms: binds,
             boneWeights: SCNGeometrySource(data: weights.withUnsafeBytes { Data($0) }, semantic: .boneWeights, vectorCount: weights.count, usesFloatComponents: true,
                                            componentsPerVector: 4, bytesPerComponent: 4, dataOffset: 0, dataStride: 16),
             boneIndices: SCNGeometrySource(data: indices.withUnsafeBytes { Data($0) }, semantic: .boneIndices, vectorCount: indices.count, usesFloatComponents: false,
@@ -222,8 +263,8 @@ struct LooseParts {
         new.baseGeometryBindTransform = old.baseGeometryBindTransform
         new.skeleton = old.skeleton
         // Swapped directly, SceneKit now and then goes on using what it kept of the old skin, and draws nothing.
-        s.node.skinner = nil
+        node.skinner = nil
         SCNTransaction.flush()
-        s.node.skinner = new
+        node.skinner = new
     }
 }

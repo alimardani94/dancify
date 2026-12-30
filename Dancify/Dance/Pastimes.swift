@@ -348,6 +348,10 @@ enum Pastime: Equatable, Sendable {
         }
         p = p.mixed(standing(t), smooth((t - fightLength + 0.6) / 0.6))
         p = floored(p, t, down.at, down.up, lift: wins ? 0.10 : 0.24)
+        // Close the hands as the guard comes up. Open them to break a fall and push back up.
+        let guardUp = span(t, 0, 10.65, ease: 0.32) * (1 - span(t, down.at, down.up + 1.15, ease: 0.28))
+        p.armL.fist = guardUp
+        p.armR.fist = guardUp
         f.pose = p
 
         let isDown = t > down.at + 0.05 && t < down.up + 1.5

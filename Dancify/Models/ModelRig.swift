@@ -52,6 +52,7 @@ final class ModelRig: Rig {
     private let stars: DizzyStars
     var travel = V3.zero
     private var loose = LooseParts()
+    private var hands: [HandMotion] = []
 
     init(scene: SCNScene) throws {
         let content = SCNNode()
@@ -90,7 +91,7 @@ final class ModelRig: Rig {
         baseRotation = Self.rotation(content, in: root)
 
         loose = LooseParts(content: content, joints: found.joints, rest: rest, headSize: measured.headSize, skinned: skinned, root: root)
-        Self.relaxFingers(found, root: root)
+        hands = [Joint.handL, .handR].compactMap { HandMotion($0, joints: found.joints, root: root, skinned: skinned) }
         bones = Self.drives(content: content, found: found, skeleton: measured, rest: rest, level: level.turns, root: root)
         skinned.forEach(Self.prepareMaterials)
         root.addChildNode(stars.node)
@@ -113,6 +114,7 @@ final class ModelRig: Rig {
         }
         let p = toHipsParent * SIMD4(solved[.hips], 1)
         hips.simdPosition = V3(p.x, p.y, p.z)
+        for hand in hands { hand.apply(pose, solved: solved, root: root) }
         loose.update(solved, skeleton, travel: travel, dt: dt)
         // Realistic bodies only take a hint of the cartoon squash.
         root.simdScale = V3(1 + squash * 0.10, 1 - squash * 0.16, 1 + squash * 0.10)
@@ -131,7 +133,7 @@ final class ModelRig: Rig {
 
     nonisolated private static let names: [Joint: [String]] = [
         .hips: ["hips", "pelvis", "hip"],
-        .neck: ["neck", "neck01", "neck1", "necklower"],
+        .neck: ["neck", "neck01", "neck1", "necklower", "necktwist01"],
         .head: ["head"],
         .armL: ["leftarm", "leftupperarm", "upperarml", "lupperarm", "larm", "lshldrbend", "lshldr"],
         .foreL: ["leftforearm", "leftlowerarm", "lowerarml", "forearml", "lforearm", "llowerarm", "lforearmbend"],
@@ -151,7 +153,7 @@ final class ModelRig: Rig {
     nonisolated static func plainName(_ raw: String) -> String {
         var s = raw.split(whereSeparator: { "/|:".contains($0) }).last.map(String.init) ?? raw
         s = s.lowercased()
-        if let r = s.range(of: #"^(mixamorig\d*_?|bip\d+[ _]*|j_bip_(c_)?|def[-_])"#, options: .regularExpression) { s.removeSubrange(r) }
+        if let r = s.range(of: #"^(mixamorig\d*_?|bip\d+[ _]*|cc_base_|j_bip_(c_)?|def[-_])"#, options: .regularExpression) { s.removeSubrange(r) }
         return s.filter { $0.isLetter || $0.isNumber }
     }
 
@@ -252,24 +254,6 @@ final class ModelRig: Rig {
         fit.columns.0.x = s; fit.columns.1.y = s; fit.columns.2.z = s
         fit.columns.3 = SIMD4(-hips.x * s, -low * s, -hips.z * s, 1)
         content.simdTransform = fit * content.simdTransform
-    }
-
-    /// T-pose models have stiff, splayed fingers; curl them slightly towards the palm.
-    private static func relaxFingers(_ f: Found, root: SCNNode) {
-        for (hand, elbow) in [(Joint.handL, Joint.foreL), (.handR, .foreR)] {
-            guard let hand = f.joints[hand], let elbow = f.joints[elbow] else { continue }
-            let along = position(hand, in: root) - position(elbow, in: root)
-            // In a T- or A-pose the palms face down, so fingers curl about this axis.
-            let axis = cross(along, V3(0, -1, 0))
-            guard length_squared(axis) > 1e-6 else { continue }
-            hand.enumerateChildNodes { node, _ in
-                let name = plainName(node.name ?? "")
-                guard ["index", "mid", "ring", "pinky"].contains(where: name.contains), node.childNodes.count > 0, let parent = node.parent else { return }
-                let p = rotation(parent, in: root)
-                let local = p.inverse.act(normalize(axis))
-                node.simdOrientation = (Quat(angle: 0.28, axis: normalize(local)) * node.simdOrientation).normalized
-            }
-        }
     }
 
     /// The bone at the ball of the foot, when there is one.

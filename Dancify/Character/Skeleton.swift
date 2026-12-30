@@ -66,6 +66,8 @@ struct Skeleton: Sendable {
 
     /// Bone lengths, and joint offsets from their parent when standing upright.
     /// `shoulder` and `hip` are for the left side; the right mirrors them.
+    /// Wrist centre above the contact plane, at reference scale.
+    var palmHeight: Float = 0.045
     var ankle: Float
     var thigh: Float
     var shin: Float
@@ -112,6 +114,7 @@ struct Skeleton: Sendable {
     init(measuring at: [Joint: V3], collars: [Joint: V3] = [:]) {
         func p(_ j: Joint) -> V3 { at[j] ?? .zero }
         func length(_ a: (Joint, Joint), _ b: (Joint, Joint)) -> Float { (distance(p(a.0), p(b.0)) + distance(p(a.1), p(b.1))) / 2 }
+        palmHeight = 0.026
         ankle = (p(.footL).y + p(.footR).y) / 2
         thigh = length((.legL, .legR), (.shinL, .shinR))
         shin = length((.shinL, .shinR), (.footL, .footR))
@@ -137,6 +140,11 @@ struct Skeleton: Sendable {
 
     func solve(_ unturned: Pose) -> SolvedPose {
         var pose = unturned
+        // Tuck the knees on the way to and from the hands. In a low crouch
+        // the toe direction alone can become parallel to the hip-to-ankle line.
+        let tuck = 4 * pose.palms * (1 - pose.palms)
+        pose.footL.knee += V3(0.5, 1.5, 0) * tuck
+        pose.footR.knee += V3(-0.5, 1.5, 0) * tuck
         pose.applySpin()
         var out = SolvedPose()
         func set(_ j: Joint, _ pos: V3, _ rot: Quat) {
@@ -145,16 +153,25 @@ struct Skeleton: Sendable {
         }
 
         let scale = hipHeight / Self.referenceHipHeight
-        let hips = pose.hipsPosition * scale
         let hipsRot = pose.hips
-        set(.hips, hips, hipsRot)
-
-        let spinePos = hips + hipsRot.act(spine)
         let spineRot = (hipsRot * pose.spine).normalized
-        set(.spine, spinePos, spineRot)
-
-        let chestPos = spinePos + spineRot.act(chest)
         let chestRot = (spineRot * pose.chest).normalized
+        let reach = upperArm + foreArm
+        let wristHeight = palmHeight * scale
+        var hips = pose.hipsPosition * scale
+        if pose.palms > 0 {
+            // Short arms need a lower centre of mass in a freeze. Move the torso as
+            // a unit before solving either leg, leaving a little reach for balance.
+            let chestAt = hips + hipsRot.act(spine) + spineRot.act(chest)
+            let left = chestAt + chestRot.act(shoulder)
+            let right = chestAt + chestRot.act(shoulder * V3(-1, 1, 1))
+            let excess = max(left.y, right.y) - wristHeight - 0.95 * reach
+            hips.y -= min(max(0, hips.y - 0.12 * scale), max(0, excess)) * pose.palms
+        }
+        set(.hips, hips, hipsRot)
+        let spinePos = hips + hipsRot.act(spine)
+        set(.spine, spinePos, spineRot)
+        let chestPos = spinePos + spineRot.act(chest)
         set(.chest, chestPos, chestRot)
 
         let neckPos = chestPos + chestRot.act(neck)
@@ -172,10 +189,17 @@ struct Skeleton: Sendable {
             // Shoulders rise a little as the arms go overhead.
             let lift = V3(0, shrug * max(0, target.hand.y), 0)
             var shoulder = chestPos + chestRot.act(self.shoulder * mirror + lift)
-            let reach = upperArm + foreArm
             func aim() -> V3 {
                 var goal = shoulder + chestRot.act(target.hand * mirror * reach)
-                goal.y += (0.045 * scale - goal.y) * pose.palms
+                if pose.palms > 0 {
+                    // Spend reach on the vertical distance first, then the spread of the hands.
+                    let dy = shoulder.y - wristHeight
+                    let room = max(0, 0.997 * 0.997 * reach * reach - dy * dy).squareRoot()
+                    let horizontal = (goal - shoulder) * V3(1, 0, 1)
+                    var planted = shoulder + horizontal * min(1, room / max(0.0001, length(horizontal)))
+                    planted.y = wristHeight
+                    goal = mix(goal, planted, t: pose.palms)
+                }
                 return grip.amount > 0 ? mix(goal, hold(pose.pole, at: grip.height * scale, from: shoulder, scale), t: grip.amount) : goal
             }
             var goal = aim(), collarRot = chestRot

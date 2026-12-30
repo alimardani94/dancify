@@ -8,6 +8,8 @@ struct ArmTarget: Sendable {
     var hand: V3
     var elbow: V3
     var wrist: Quat
+    /// A closed hand during a strike or guard. Grip and floor contact are handled separately.
+    var fist: Float = 0
 
     init(_ out: Float, _ up: Float, _ front: Float, elbow: V3 = relaxedElbow, wrist: Quat = .identity) {
         hand = V3(out, up, front)
@@ -37,6 +39,7 @@ struct ArmTarget: Sendable {
         r.hand = Self.arc(hand, o.hand, t)
         r.elbow = mix(elbow, o.elbow, t: t)
         r.wrist = simd_slerp(wrist, o.wrist, t)
+        r.fist += (o.fist - fist) * t
         return r
     }
 }

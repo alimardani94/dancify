@@ -262,6 +262,11 @@ private extension Pose {
         }
         p.footL = foot(footL, o.footL, t / 0.55)
         p.footR = foot(footR, o.footR, (t - 0.45) / 0.55)
+        // The hands must release to pass from behind the dancer to in front.
+        // Otherwise the upright torso sinks between the knees halfway through.
+        let transfer = abs(armL.hand.z - o.armL.hand.z)
+        let release = smooth((transfer - 0.45) / 0.60) * min(palms, o.palms)
+        p.palms *= 1 - release * 4 * t * (1 - t)
         return p
     }
 }

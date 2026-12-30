@@ -123,7 +123,12 @@ struct HairMotion: Sendable {
         self.spine = spine
         self.skull = skull
         lengths = rest.map { c in zip(c, c.dropFirst()).map { distance($0, $1) } }
-        fromSpine = rest.map { $0.map { p in distance(p, Self.nearest(p, spine).point) * 0.97 } }
+        // A skirt tip below the pelvis is far from the spine vertically. Treating that
+        // whole distance as a collision radius forces the hem out when the knees bend.
+        fromSpine = rest.enumerated().map { i, chain in
+            let limit: Float = isHair?[i] == false ? 0.12 : .infinity
+            return chain.map { p in min(limit, distance(p, Self.nearest(p, spine).point) * 0.97) }
+        }
         side = rest.map { $0.map { p in simd_normalize(p - Self.nearest(p, spine).point + V3(0, 0, -1e-5)) } }
         fromSkull = rest.map { $0.map { p in min(distance(p, skull) * 0.97, 0.16) } }
         points = rest; before = rest; goals = rest
@@ -158,7 +163,12 @@ struct HairMotion: Sendable {
             let short = 2 * max(0, 0.30 - lengths[c].reduce(0, +))
             for i in lengths[c].indices {
                 let hung = turns[c].act(simd_normalize(rest[c][i + 1] - rest[c][i]))
-                let leaning = simd_normalize(hung + tilt * (0.55 + 0.35 * Float(i) / Float(lengths[c].count)) + V3(0, -1e-4, 0))
+                let fraction = Float(i) / Float(lengths[c].count)
+                // Stay attached when inverted. Pull a loose panel outward along the body
+                // instead of letting it snap through its anchor at 180 degrees.
+                let drape = tilt * (0.15 + 0.16 * fraction) + out * (0.32 * smooth((tilt.y * -0.5 - 0.3) / 0.7))
+                let pull = isHair[c] ? tilt * (0.55 + 0.35 * fraction) : drape
+                let leaning = simd_normalize(hung + pull + V3(0, -1e-4, 0))
                 let share = min(1, 0.55 + 0.3 * Float(i) + short), falling = simd_normalize(hung * (1 - share) + down * share + out * (0.7 * (1 - share)) + V3(0, -1e-4, 0))
                 var p = chain[i] + simd_normalize(mix(leaning, falling, t: over) + out * (0.4 * over * (1 - over))) * lengths[c][i]
                 if over > 0 {       // round the skull, not through it

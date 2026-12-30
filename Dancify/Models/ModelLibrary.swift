@@ -182,23 +182,35 @@ enum ModelLibrary {
     /// Whether Dancify made this body itself.
     private static func isDrawn(_ scene: SCNScene) -> Bool { scene.rootNode.name == GLBReader.ours }
 
-    /// Reads the scene off the main thread; big models take a second or two.
+    // SceneKit serialises its file readers internally and waits for an external
+    // process for COLLADA. Don't tie up every Swift worker waiting for that lock
+    // when opening a group of dancers. GLB has its own reader and stays parallel.
+    private static let sceneFiles = DispatchQueue(label: "Dancify.SceneFiles", qos: .userInitiated)
+
     static func scene(_ url: URL) async throws -> SCNScene {
         struct Box: @unchecked Sendable { let scene: SCNScene }
-        return try await Task.detached(priority: .userInitiated) {
-            if url.pathExtension.lowercased() == "glb" {
+        if url.pathExtension.lowercased() == "glb" {
+            return try await Task.detached(priority: .userInitiated) {
                 let scene = try GLBReader.scene(url)
                 SkinBuilder.attach(scene)
                 return Box(scene: scene)
+            }.value.scene
+        }
+        let box: Box = try await withCheckedThrowingContinuation { continuation in
+            sceneFiles.async {
+                // Passing asset folders here makes macOS refuse every Collada file, so
+                // copyIn makes sure textures sit exactly where the model says they are.
+                guard let scene = try? SCNScene(url: url, options: [
+                    .convertToYUp: true, .animationImportPolicy: SCNSceneSource.AnimationImportPolicy.playUsingSceneTimeBase,
+                ]) else {
+                    continuation.resume(throwing: Failure.unreadable)
+                    return
+                }
+                SkinBuilder.attach(scene)
+                continuation.resume(returning: Box(scene: scene))
             }
-            // Passing asset folders here makes macOS refuse every Collada file, so `copyIn`
-            // makes sure textures sit exactly where the model says they are.
-            guard let scene = try? SCNScene(url: url, options: [
-                .convertToYUp: true, .animationImportPolicy: SCNSceneSource.AnimationImportPolicy.playUsingSceneTimeBase,
-            ]) else { throw Failure.unreadable }
-            SkinBuilder.attach(scene)
-            return Box(scene: scene)
-        }.value.scene
+        }
+        return box.scene
     }
 
     static func displayName(_ file: String) -> String {
