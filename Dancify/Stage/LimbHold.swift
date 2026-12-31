@@ -3,7 +3,7 @@ import simd
 
 /// Somebody has a dancer by an arm or a leg. The limb goes where the hand goes and the rest of the body makes up
 /// for it: it stays on the other foot for as long as the limb is long enough, and is taken along after that.
-/// The body is never turned over. No UI in here.
+/// Lifted well off the floor by a leg, the body slowly swings down until the head is lowest. No UI in here.
 struct LimbHold: Sendable {
     let joint: Joint
     let isLeg: Bool
@@ -19,6 +19,11 @@ struct LimbHold: Sendable {
     private var hips: Spring
     private var tilt = Spring(value: .zero)
     private var clock: Float = 0
+    /// 0 is upright, 1 hanging head down from a leg.
+    private var over = Spring(value: .zero)
+    private var overWay: Float = 1
+    /// Radians the body has been turned over by.
+    var turned: Float { overWay * over.value.x * (.pi - 0.2) }
 
     private struct Spring: Sendable {
         var value: V3
@@ -52,6 +57,8 @@ struct LimbHold: Sendable {
     struct Around: Sendable {
         /// Metres off the floor.
         var lift: Float = 0
+        /// Where the hand is, in metres above the floor.
+        var hand: Float = 0
         /// Metres a second across the screen.
         var speed: Float = 0
         /// The body's weight pulls it down.
@@ -89,6 +96,15 @@ struct LimbHold: Sendable {
             let hangs = FootTarget(position: V3(s * 0.10 + across, 0.15 + max(-0.04, around.flop.y * 0.5) + 0.02 * wobble, 0.03 + ahead + 0.04 * wobble2), rotation: .turn(pitch: 26, yaw: 8 * s))
             return down.mixed(hangs, air)
         }
+        // Which way the leg goes up is the way the body goes over.
+        let right = turn.inverse.act(V3(1, 0, 0))
+        let outward = limit(out: side * right.x, ahead: right.z), inward = limit(out: -side * right.x, ahead: -right.z)
+        if over.value.x < 0.02 { overWay = outward >= inward ? 1 : -1 }
+        // There has to be room for the whole body under the hand. It takes about a second, and less on the way back.
+        let high = isLeg && around.hasWeight ? air * smooth((around.hand / scale - 1.15) / 0.60) : 0
+        over.follow(V3(high, 0, 0), high >= over.value.x ? 3.4 : 6, dt)
+        let u = min(max(over.value.x, 0), 1)
+
         var p = Pose()
         p.footL = standing(1)
         p.footR = standing(-1)
@@ -97,6 +113,11 @@ struct LimbHold: Sendable {
         p.armR = other
         p.armL.hand += V3(across, around.flop.y, ahead)
         p.armR.hand += V3(-across, around.flop.y, ahead)
+        if u > 0 {
+            // The arms fall past the head.
+            p.armL = p.armL.mixed(ArmTarget(0.34 + across, 0.84 + 0.06 * wobble, 0.18), u)
+            p.armR = p.armR.mixed(ArmTarget(0.34 - across, 0.84 - 0.06 * wobble, 0.18), u)
+        }
 
         // Where the pelvis goes, seen on the screen.
         let stand = turn.act(V3(-side * (0.11 + 0.07 * brace), 0, 0)).x, lean: Float
@@ -115,24 +136,28 @@ struct LimbHold: Sendable {
             centre.y -= 0.03 * abs(far)
             lean = -0.16 * far * floor
         }
-        hips.follow(mix(centre, V3(0, 0.84, 0), t: air), 15, dt)
-        tilt.follow(V3(lean, 0, 0), 12, dt)
+        hips.follow(mix(centre, V3(0, 0.84 + 0.20 * u, 0), t: air), 15, dt)
+        tilt.follow(V3(lean * (1 - u), 0, 0), 12, dt)
         p.hipsPosition = V3(0, hips.value.y, 0)
-        let look = (angle ?? 0) * 12
+        let look = (angle ?? 0) * 12 * (1 - u)
         p.spine = .turn(roll: 2 * wobble)
         p.head = .turn(pitch: 8 * smooth(1 - w.y), yaw: look + 5 * sin(life * 1.7))
         p.spin = around.facing
         p.applySpin()
         p.hipsPosition.x += hips.value.x
         // Leans across the screen, whichever way they face, and keeps the head up.
-        let axis = V3(0, 0, 1), roll = tilt.value.x + around.swing * air
+        let axis = V3(0, 0, 1), swing = around.swing * air * (1 - 2 * u), roll = tilt.value.x + swing + turned
         p.hips = (Quat(angle: roll, axis: axis) * p.hips).normalized
         let upright = turn.inverse.act(axis)
         p.head = Quat(angle: -0.65 * tilt.value.x, axis: upright) * p.head
-        if air > 0 {
+        if air > 0 || u > 0 {
             // The hanging leg swings along with the hips.
-            let q = Quat(angle: around.swing * air, axis: axis), pivot = p.hipsPosition
-            for foot in [\Pose.footL, \Pose.footR] { p[keyPath: foot].position = pivot + q.act(p[keyPath: foot].position - pivot) }
+            // Head down, it falls open to the side with the knee bent.
+            let q = Quat(angle: swing + 0.64 * turned, axis: axis), pivot = p.hipsPosition
+            for foot in [\Pose.footL, \Pose.footR] {
+                p[keyPath: foot].position = pivot + q.act(p[keyPath: foot].position - pivot) * (1 - 0.20 * u) + turn.act(V3(0, 0, 0.16 * u))
+                p[keyPath: foot].rotation = (q * p[keyPath: foot].rotation).normalized
+            }
         }
 
         // Now the limb itself.
@@ -143,12 +168,13 @@ struct LimbHold: Sendable {
         // Counted on from where it was, so that going round overhead doesn't throw it to the other side.
         let raw = length(d) > 0.02 ? atan2(d.x, -d.y) : angle ?? 0
         var a = angle.map { $0 + remainder(raw - $0, 2 * .pi) } ?? raw
-        let right = turn.inverse.act(V3(1, 0, 0))
-        let most = limit(out: side * right.x, ahead: right.z), least = -limit(out: -side * right.x, ahead: -right.z)
+        // Turned over, the leg points up to the hand.
+        let most = overWay > 0 ? outward + (.pi - outward) * u : outward - (outward + 0.95 * .pi) * u
+        let least = overWay > 0 ? -inward + (inward + 0.95 * .pi) * u : -inward - (.pi - inward) * u
         a = min(max(a, least), most)
         // The body sinks until it hangs from the limb.
         let sag = around.hasWeight ? air * (1 - exp(-dt * 5)) : 0
-        a += ((most >= -least ? most : least) - a) * sag
+        a += ((overWay > 0 ? most : least) - a) * sag
         // The far end of a long drag can arrive in one go; the limb still takes a moment to get there.
         let quickest: Float = isLeg ? 8.5 : 12
         if let angle { a = angle + min(max(a - angle, -dt * quickest), dt * quickest) }
@@ -168,16 +194,17 @@ struct LimbHold: Sendable {
         }
         // Nobody's foot goes through the floor.
         if around.hasWeight { target.y = max(target.y, (isEnd ? skeleton.ankle : skeleton.ankle + 0.1) - around.lift) }
-        var end = target, hint = V3.zero
+        var end = target, hint = V3.zero, bent = a
         if !isEnd {
             // Held by the thigh, the rest hangs from the knee.
             let b = a * 0.42
+            bent = b
             end = target + V3(sin(b), -cos(b), 0) * second
             if around.hasWeight { end.y = max(end.y, skeleton.ankle - around.lift) }
             hint = way * 5
         }
         let along = simd_normalize(end - root), raised = smooth(abs(a) * 1.3)
-        let foot = FootTarget(position: (end - ankle) / scale, rotation: (Quat(from: V3(0, -1, 0), to: along) * turn * .turn(pitch: 24 * raised, yaw: 10 * side)).normalized, knee: hint)
+        let foot = FootTarget(position: (end - ankle) / scale, rotation: (Quat(from: V3(sin(bent), -cos(bent), 0), to: along) * Quat(angle: bent, axis: axis) * turn * .turn(pitch: 24 * raised, yaw: 10 * side)).normalized, knee: hint)
         if side > 0 { p.footL = foot } else { p.footR = foot }
         return p
     }

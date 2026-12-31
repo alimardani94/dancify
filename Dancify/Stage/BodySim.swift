@@ -200,8 +200,10 @@ struct BodySim: Sendable {
         let speed = simd_length(velocity)
         thrown = world.gravity && speed > Self.hurtSpeed ? Float(min(1, (speed - Self.hurtSpeed) / 1000)) : nil
         tumbles = limb?.isLeg == true
+        let turned = limb?.turned ?? 0
+        if abs(turned) > 0.05 { roll = turned }
         // Still on the other foot: they only have to put this one down.
-        if limb != nil, world.gravity, thrown == nil, position.y - world.floorY < 0.02 * camera.pointsPerMetre, velocity.y < 200 {
+        if limb != nil, abs(turned) < 0.4, world.gravity, thrown == nil, position.y - world.floorY < 0.02 * camera.pointsPerMetre, velocity.y < 200 {
             velocity = .zero
             restingY = nil
             roll = 0
@@ -864,7 +866,7 @@ struct BodySim: Sendable {
         let metre = camera.pointsPerMetre
         // Without gravity they stand on the air until they are pulled off the spot.
         let lift = world.gravity ? max(0, position.y - floor) : simd_length(position - pickedUpAt)
-        let around = LimbHold.Around(lift: Float(lift / metre), speed: Float(velocity.x / metre), hasWeight: world.gravity, facing: facing, swing: roll, life: life, flop: flop)
+        let around = LimbHold.Around(lift: Float(lift / metre), hand: Float((cursor.y + grabOffset.y - floor) / metre), speed: Float(velocity.x / metre), hasWeight: world.gravity, facing: facing, swing: roll, life: life, flop: flop)
         return limb!.pose(want: camera.unproject(cursor + grabOffset - position, depth: limb!.target.z), around, skeleton: skeleton, dt)
     }
 
@@ -921,7 +923,7 @@ struct BodySim: Sendable {
         let drop = max(0, position.y - world.floorY)
         let impact = (velocity.y * velocity.y + 2 * Self.gravity * drop).squareRoot()
         let mount = findMount(world)
-        let crash = thrown != nil || (mount == nil && (impact > Self.crashSpeed || (abs(roll) > 1.2 && drop > 40)))
+        let crash = thrown != nil || (mount == nil && (impact > Self.crashSpeed || (abs(roll) > 1.2 && (drop > 40 || tumbles))))
         tip = abs(roll) > 0.12 ? (roll > 0 ? 1 : -1) : (velocity.x > 0 ? 1 : -1)
         fallTime = Float(max(0.12, (velocity.y + impact) / Self.gravity))
         enter(.falling(crash: crash), blend: crash ? 0.18 : 0.12)

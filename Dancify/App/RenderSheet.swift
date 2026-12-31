@@ -96,27 +96,31 @@ enum RenderSheet {
         }
         // `--holds <folder>` pulls somebody by each limb: left alone at first, out to the side, up into the air, and let go. One row each.
         if let i = args.firstIndex(of: "--holds"), i + 1 < args.count {
-            let folder = URL(fileURLWithPath: args[i + 1])
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var pictures: [NSImage] = []
-            for (who, joint, facing) in [(0, Joint.footL, Float(0)), (1, .footR, 0), (0, .shinL, 0), (9, .footL, 70), (0, .handL, 0), (1, .handR, 0)] {
-                let stage = StageScene(CharacterSculptor.build(CharacterSpec.roster[who])), skeleton = stage.rig.skeleton
-                var sim = BodySim(skeleton: skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3, facing: facing)
-                let world = BodySim.Surroundings()
-                for _ in 0..<30 { sim.step(1 / 60, world) }
-                var at = sim.screenPoint(skeleton.solve(sim.pose)[joint])
-                sim.grab(joint, at: at)
-                let out: Double = [.footR, .shinR, .handR].contains(joint) ? -1 : 1
-                for f in 0..<336 {
-                    if f >= 24, f < 84 { at.x += 1.5 * out } else if f >= 84, f < 150 { at.y += 2.6 } else if f >= 170, f < 230 { at.x += 7 * sin(Double(f - 170) / 9) }
-                    if f < 240 { sim.drag(to: at) } else if f == 240 { sim.release(world) }
-                    sim.step(1 / 60, world)
-                    stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, facing: sim.facing)
-                    if f % 21 == 20 { pictures.append(Snapshot.render(stage, side: 340)) }
+            let folder = URL(fileURLWithPath: args[i + 1]), file = args.firstIndex(of: "--model").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+            Task {
+                var person: StageScene?
+                if let file, let scene = try? await ModelLibrary.scene(file), let rig = try? ModelRig(scene: scene) { person = StageScene(rig: rig) }
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var pictures: [NSImage] = []
+                for (who, joint, facing) in [(0, Joint.footL, Float(0)), (1, .footR, 0), (0, .shinL, 0), (9, .footL, 70), (0, .handL, 0), (1, .handR, 0)] {
+                    let stage = person ?? StageScene(CharacterSculptor.build(CharacterSpec.roster[who])), skeleton = stage.rig.skeleton
+                    var sim = BodySim(skeleton: skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3, facing: facing)
+                    let world = BodySim.Surroundings()
+                    for _ in 0..<30 { sim.step(1 / 60, world) }
+                    var at = sim.screenPoint(skeleton.solve(sim.pose)[joint])
+                    sim.grab(joint, at: at)
+                    let out: Double = [.footR, .shinR, .handR].contains(joint) ? -1 : 1
+                    for f in 0..<336 {
+                        if f >= 24, f < 84 { at.x += 1.5 * out } else if f >= 84, f < 160 { at.y += 4.2 } else if f >= 200, f < 236 { at.x += 7 * sin(Double(f - 200) / 9) }
+                        if f < 240 { sim.drag(to: at) } else if f == 240 { sim.release(world) }
+                        sim.step(1 / 60, world)
+                        stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, facing: sim.facing)
+                        if f % 21 == 20 { pictures.append(Snapshot.render(stage, side: 340)) }
+                    }
                 }
+                save(pictures, columns: 16, side: 190, to: folder.appending(path: "\(file?.deletingPathExtension().lastPathComponent ?? "holds").png"))
+                NSApp.terminate(nil)
             }
-            save(pictures, columns: 16, side: 190, to: folder.appending(path: "holds.png"))
-            NSApp.terminate(nil)
             return true
         }
         // `--touches <folder>` clicks somebody on every part of the body, one row each; `--model person.glb` picks who.

@@ -13,7 +13,7 @@ import simd
         return sim
     }
 
-    /// Pulled about in every way: never upside down, never in a jump, always in the hand.
+    /// Pulled about in every way: never upside down near the floor or by an arm, never in a jump, always in the hand.
     @Test(arguments: limbs, [Float(0), 60, 180, -90])
     func staysUprightAndSmooth(joint: Joint, facing: Float) {
         for way in 0..<8 {
@@ -26,7 +26,9 @@ import simd
                 sim.drag(to: at)
                 sim.step(1 / 60, .init())
                 let s = skeleton.solve(sim.pose)
-                #expect(s[.head].y > s[.hips].y + 0.25, "\(joint) pulled \(way): upside down at \(f)")
+                let isHigh = (at.y) / sim.camera.pointsPerMetre > 1.0 && ![.handL, .handR].contains(joint)
+                if !isHigh, f < 150 { #expect(s[.head].y > s[.hips].y + 0.25, "\(joint) pulled \(way): upside down at \(f)") }
+                if [.handL, .handR].contains(joint) { #expect(s[.head].y > s[.hips].y + 0.25, "\(joint) pulled \(way): upside down at \(f)") }
                 #expect(sim.position.y >= 0)
                 if let last { for j in Joint.allCases { fastest = max(fastest, (distance(s[j], last[j]) * 60, f), by: { $0.0 < $1.0 }) } }
                 last = s
@@ -35,6 +37,53 @@ import simd
             }
             #expect(fastest.0 < 7, "\(joint) facing \(facing) pulled \(way): \(fastest)")
         }
+    }
+
+    /// Off the floor by a foot, gravity turns them over, in their own time; back near the floor they come upright again.
+    @Test(arguments: [Joint.footL, .footR, .shinL], [Float(0), 60, 180])
+    func liftedHighByALegTheySlowlyHangHeadDown(joint: Joint, facing: Float) {
+        var sim = dancer(facing: facing), at = sim.screenPoint(skeleton.solve(sim.pose)[joint]), last: SolvedPose?, fastest: (Float, String) = (0, "")
+        let metre = sim.camera.pointsPerMetre, start = at
+        func up(_ s: SolvedPose) -> Float { s[.head].y - s[.hips].y }
+        sim.grab(joint, at: at)
+        var overAt: Int?
+        for f in 0..<520 {
+            let goal = f < 300 ? 2.4 * metre : 0.35 * metre
+            at.y += min(max(goal - at.y, -5), 5)
+            sim.drag(to: at)
+            sim.step(1 / 60, .init())
+            let s = skeleton.solve(sim.pose)
+            if let last { for j in Joint.allCases { let v = distance(s[j], last[j]) * 60; if v > fastest.0 { fastest = (v, "\(j) at \(f)") } } }
+            last = s
+            if at.y < 0.9 * metre, f < 200 { #expect(up(s) > 0.25, "over at \(f), only \(at.y / metre) m up") }
+            if overAt == nil, up(s) < -0.35 { overAt = f }
+            if f == 299 {
+                #expect(up(s) < -0.45 && s[joint].y > s[.hips].y + 0.3, "\(up(s))")
+                #expect(distance(sim.screenPoint(s[joint]), at) < 2)
+            }
+            #expect(sim.position.y + Double(s.position.map(\.y).min()!) * metre > -4, "through the floor at \(f)")
+        }
+        let lifted = Int((0.9 * metre - start.y) / 5)
+        #expect((overAt ?? 0) > lifted + 35, "over at \(overAt ?? -1), lifted at \(lifted)")
+        #expect(fastest.0 < 7, "\(fastest) m/s")
+        #expect(up(skeleton.solve(sim.pose)) > 0.25)
+    }
+
+    /// From a height, and with the head just above the floor.
+    @Test(arguments: [Joint.footL, .footR], [420.0, 290, 240])
+    func letGoHeadDownTheyFallFromThere(joint: Joint, height: Double) {
+        var sim = dancer(), at = sim.screenPoint(skeleton.solve(sim.pose)[joint]), last: SolvedPose?, fastest: (Float, String) = (0, ""), wentDown = false
+        sim.grab(joint, at: at)
+        for _ in 0..<240 { at.y += at.y < height ? 5 : 0; sim.drag(to: at); sim.step(1 / 60, .init()); last = skeleton.solve(sim.pose) }
+        sim.release(.init())
+        for f in 0..<400 {
+            sim.step(1 / 60, .init())
+            wentDown = wentDown || sim.state == .crashed
+            let s = skeleton.solve(sim.pose)
+            for j in Joint.allCases { let v = distance(s[j], last![j]) * 60; if v > fastest.0, sim.state != .crashed { fastest = (v, "\(j) at \(f), \(sim.state)") } }      // hitting the floor is sudden
+            last = s
+        }
+        #expect(wentDown && sim.isFree && sim.injury == nil && fastest.0 < 14, "\(sim.state), \(fastest) m/s")
     }
 
     @Test(arguments: [Joint.footL, .footR]) func aLegGoesOutToTheSideWhileTheOtherStands(joint: Joint) {

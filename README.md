@@ -67,7 +67,7 @@ Or open `Dancify.xcodeproj` in Xcode and press Run.
 | Do this | What happens |
 | --- | --- |
 | Drag | They swing from wherever you hold them |
-| Drag an arm or a leg | It follows the pointer while they balance on the other foot; pull further and they come along, the right way up |
+| Drag an arm or a leg | It follows the pointer while they balance on the other foot; pull further and they come along. Lifted high by a leg, they slowly tip over and hang head down |
 | Let go in the air | They fall, then get back up |
 | Throw them hard | They get hurt, and need a while to recover |
 | Carry one into another | The other backs off, hands up |
