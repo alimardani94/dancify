@@ -20,12 +20,6 @@ final class PropBox {
         let turn = Quat.turn(yaw: facing)
         func palm(_ hand: Joint, _ along: Float) -> V3 { s[hand] + s.rotation[hand.rawValue].act(V3(0, -along, 0.02)) }
         switch prop.kind {
-        case .phone:
-            // The screen always faces its owner.
-            let at = palm(.handR, 0.085) + V3(0, 0.035, 0), eyes = s[.head] + V3(0, 0.12, 0)
-            node.simdPosition = at
-            node.simdLook(at: at * 2 - eyes)
-            node.simdScale = V3(repeating: size * prop.amount)
         case .mug:
             let at = palm(.handR, 0.075), mouth = s[.head] + turn.act(V3(0, 0.02, 0.10))
             node.simdPosition = at + V3(0, 0.02, 0)
@@ -57,10 +51,6 @@ final class PropBox {
             node.addChildNode(n)
         }
         switch kind {
-        case .phone:
-            add(SCNBox(width: 0.078, height: 0.150, length: 0.012, chamferRadius: 0.006), Finish(0x23252B, roughness: 0.35))
-            add(SCNBox(width: 0.026, height: 0.026, length: 0.004, chamferRadius: 0.002), Finish(0x0E0F12, roughness: 0.2), at: V3(0.020, 0.052, -0.008))
-            add(SCNPlane(width: 0.070, height: 0.140), Finish(0xBFE3FF, roughness: 0.4, glow: 0.8), at: V3(0, 0, 0.0065))
         case .mug:
             add(SCNTube(innerRadius: 0.031, outerRadius: 0.037, height: 0.085), Finish(0xE8543F, roughness: 0.35))
             add(SCNCylinder(radius: 0.033, height: 0.062), Finish(0x4A2A18, roughness: 0.3), at: V3(0, -0.008, 0))

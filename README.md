@@ -26,7 +26,8 @@ Pick a dancer up and move them anywhere, or let go near the top of the screen: t
 - **A focus timer.** Start it from the menu bar. The dancers keep quiet while you work, then knock when it's time for a break and dance through it.
 - **They notice the day.** Sleepy late at night, pleased when you plug in the charger, and in a hat on special days.
 - **Out of your way, if you like.** Turn on *Move to the corners* in Settings, and when you switch to another app they walk to the bottom corners and shrink. Back on the desktop, they return to their spots.
-- **A life without music.** They nap, juggle, drink coffee, take selfies, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other, blow kisses, or take each other by the hands and spin around.
+- **They dance without music too.** When it’s quiet, one of them calls “Let’s start dancing!” now and then, and everybody joins in. Ask for it yourself with a right-click, or turn it off in Settings.
+- **A life without music.** They nap, juggle, drink coffee, do push-ups, meditate, or knock on your screen. Neighbours chat, fight, scare each other, blow kisses, or take each other by the hands and spin around.
 - **They mind each other.** Bump one dancer into another and they back off with their hands up. Put them down gently next to each other and they spin around together.
 - **They land on each other.** Drop a dancer on somebody who is doing push-ups or napping and they sit on their back. Drop them on somebody standing and they end up on their shoulders. They stay there until the one below gets up or you ask them down.
 - **Throws have consequences.** Throw a dancer too hard and they end up with a bandaged head, arm or leg. They limp and sit out the dancing until they feel better, in about half a minute at most.
@@ -65,13 +66,14 @@ Or open `Dancify.xcodeproj` in Xcode and press Run.
 
 | Do this | What happens |
 | --- | --- |
-| Drag | They go limp and swing from wherever you hold them |
+| Drag | They swing from wherever you hold them |
+| Drag an arm or a leg | It follows the pointer while they balance on the other foot; pull further and they come along, the right way up |
 | Let go in the air | They fall, then get back up |
 | Throw them hard | They get hurt, and need a while to recover |
 | Carry one into another | The other backs off, hands up |
 | Put one down gently after that | The two spin around together |
 | Drop one on top of another | They land on the shoulders, or on the back of somebody doing push-ups or napping, and stay there |
-| Click | They react to the poke |
+| Click | They react to where you clicked: the top of the head, face, shoulder, arm, hand, chest, belly, waist, back, hips, thigh, knee and foot each get their own answer |
 | Double-click | High five |
 | Stroke their head | They lean into it |
 | Wave the pointer near them | They wave back |
@@ -86,7 +88,7 @@ Or open `Dancify.xcodeproj` in Xcode and press Run.
 Dance style and size are at the bottom of the gallery. For everything else, open Settings from the gear button or the menu bar (⌘,):
 
 - the size of the dancers, and whether they stay in front of windows
-- when they dance, and in which style: matched to the music, or one of the 15 styles
+- when they dance, whether they also dance without music now and then, and in which style: matched to the music, or one of the 15 styles
 - whether they all dance the same routine
 - gravity, and extra-smooth dancing, which uses more power
 - climbing onto files and folders (off until you turn it on)

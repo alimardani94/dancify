@@ -31,6 +31,8 @@ final class MusicListener {
     @ObservationIgnored private(set) var isPlaying = false
     /// Set when the user has picked a style rather than leaving it to the music.
     @ObservationIgnored var chosenStyle: MusicStyle?
+    /// Set while they dance without music: how lively, 0…1.
+    @ObservationIgnored var imagined: Float?
     /// What the rhythm sounds like, for the gallery.
     private(set) var heardStyle = MusicStyle.general
 
@@ -67,13 +69,13 @@ final class MusicListener {
         }
         guard let reading = tap?.reading else {
             isPlaying = false
-            feel = MusicFeel()
+            feel = imagine(sections: 0)
             beat += dt * bpm / 60
             return
         }
         isPlaying = reading.isAudible
         // Without music, dancers who dance all the time keep a steady, medium pace.
-        feel = reading.isAudible ? reading.feel : MusicFeel(sections: reading.feel.sections)
+        feel = reading.isAudible ? reading.feel : imagine(sections: reading.feel.sections)
         if let chosenStyle { feel.style = chosenStyle }
         if let heard = reading.bpm, reading.isAudible {
             bpm += (heard - bpm) * min(1, dt * 4)
@@ -85,6 +87,13 @@ final class MusicListener {
             beat += max(-dt * bpm / 60 * 0.6, pull)
         }
         beat += dt * bpm / 60
+    }
+
+    /// Counts the beat in their heads: a soft drum on each one, so they still bounce.
+    private func imagine(sections: Int) -> MusicFeel {
+        guard let imagined else { return MusicFeel(sections: sections) }
+        let since = Float(beat - beat.rounded(.down))
+        return MusicFeel(intensity: imagined, punch: 0.55, kick: 0.7 * exp(-since * 5), sections: sections, style: chosenStyle ?? .general)
     }
 
     private func check(_ now: Double) {

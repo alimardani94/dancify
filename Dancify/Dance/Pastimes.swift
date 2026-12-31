@@ -8,7 +8,7 @@ enum Pastime: Equatable, Sendable {
     case sit
     /// A real brawl, with knockdowns and a clear winner. `side` 0 stands on the left.
     case fight(side: Int, wins: Bool)
-    case phone, coffee, juggle, pushUps, starJumps, nap, meditate, knock
+    case coffee, juggle, pushUps, starJumps, nap, meditate, knock
     /// Sits on the edge of a desktop icon.
     case dangle
     case chat(side: Int, starts: Bool), scare(side: Int, sneaks: Bool), kiss(side: Int, starts: Bool)
@@ -16,6 +16,8 @@ enum Pastime: Equatable, Sendable {
     case whirl(side: Int)
     /// Things the viewer asks for.
     case highFive, wave, bow, perform(Move)
+    /// Gets everybody up to dance.
+    case invite
 
     /// For menus.
     var title: String {
@@ -23,7 +25,6 @@ enum Pastime: Equatable, Sendable {
         case .yawn: "Yawn"
         case .stretch: "Stretch"
         case .sit: "Sit Down"
-        case .phone: "Check the Phone"
         case .coffee: "Drink Coffee"
         case .juggle: "Juggle"
         case .pushUps: "Push-Ups"
@@ -35,6 +36,7 @@ enum Pastime: Equatable, Sendable {
         case .highFive: "High Five"
         case .wave: "Wave"
         case .bow: "Take a Bow"
+        case .invite: "Let’s Dance"
         case .fight: "Fight"
         case .chat: "Chat"
         case .scare: "Scare"
@@ -63,8 +65,8 @@ enum Pastime: Equatable, Sendable {
         case .highFive: 2.6
         case .wave: 2.4
         case .bow: 3.0
+        case .invite: 3.4
         case .perform: 8.2
-        case .phone: 15
         case .coffee: 12
         case .juggle: 11
         case .pushUps: 13
@@ -89,8 +91,8 @@ enum Pastime: Equatable, Sendable {
         case .highFive: Self.highFive(t)
         case .wave: Self.wave(t)
         case .bow: Self.bow(t)
+        case .invite: Self.invite(t, length)
         case let .perform(move): Self.perform(move, t, length)
-        case .phone: Self.phone(t, length)
         case .coffee: Self.coffee(t, length)
         case .juggle: Self.juggle(t, length)
         case .pushUps: Self.pushUps(t, length)

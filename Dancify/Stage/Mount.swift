@@ -108,7 +108,7 @@ extension Pastime {
     /// Can be done sitting or standing on somebody else.
     var isForRiders: Bool {
         switch self {
-        case .phone, .coffee, .juggle, .stretch, .yawn, .wave, .highFive, .knock, .perform: true
+        case .coffee, .juggle, .stretch, .yawn, .invite, .wave, .highFive, .knock, .perform: true
         default: false
         }
     }

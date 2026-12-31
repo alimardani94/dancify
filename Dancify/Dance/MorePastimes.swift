@@ -2,7 +2,7 @@ import simd
 
 /// Something in a dancer's hands, or in the air between two of them.
 struct Prop: Equatable, Sendable {
-    enum Kind: CaseIterable, Sendable { case phone, mug, balls, heart }
+    enum Kind: CaseIterable, Sendable { case mug, balls, heart }
     var kind: Kind
     /// 0…1, how much of it is there.
     var amount: Float
@@ -16,7 +16,7 @@ struct Prop: Equatable, Sendable {
 
 extension Pastime {
     /// What somebody can do alone, in the order of the menu.
-    static let alone: [Pastime] = [.sit, .nap, .phone, .coffee, .juggle, .pushUps, .starJumps, .meditate, .knock, .stretch, .yawn]
+    static let alone: [Pastime] = [.sit, .nap, .coffee, .juggle, .pushUps, .starJumps, .meditate, .knock, .stretch, .yawn]
     /// Over quickly, for when a neighbour is about to come by.
     static let brief: [Pastime] = [.yawn, .stretch, .knock, .starJumps]
     /// Nothing that draws the eye, while the user works.
@@ -24,24 +24,21 @@ extension Pastime {
     /// Late in the evening.
     static let sleepy: [Pastime] = [.nap, .yawn, .sit, .stretch, .nap, .yawn]
     /// Needs no more room than the top of a folder.
-    static let onPerch: [Pastime] = [.dangle, .phone, .coffee, .juggle, .knock, .stretch, .yawn]
+    static let onPerch: [Pastime] = [.dangle, .coffee, .juggle, .knock, .stretch, .yawn]
 
-    /// Scrolls, laughs at something, then takes a picture of themselves.
-    static func phone(_ t: Float, _ length: Float) -> Frame {
-        var f = Frame(pose: standing(t))
-        let k = span(t, 0.3, length - 1.2, ease: 0.6), selfie = span(t, 8.4, 12.2, ease: 0.7), laugh = span(t, 5.2, 7.2, ease: 0.4)
-        f.prop = Prop(kind: .phone, amount: span(t, 0.45, length - 1.0, ease: 0.25))
-        let reading = k * (1 - selfie), chuckle = laugh * sin(t * 19)
-        f.pose.head = .turn(pitch: 17 * reading - 10 * laugh - 5 * selfie, yaw: 3 * reading - 8 * selfie, roll: -11 * selfie)
-        f.pose.spine = f.pose.spine * .turn(pitch: 4 * reading - 5 * laugh, roll: 4 * selfie)
-        f.pose.chest = .turn(pitch: 3 * reading + 1.6 * chuckle, yaw: 9 * selfie)
-        f.pose.hipsPosition += V3(0.035 * selfie, 0.004 * chuckle, 0)
-        f.pose.hips = f.pose.hips * .turn(roll: 6 * selfie)
-        let scroll = pow(max(0, sin(t * 3.1)), 6)
-        let hold = ArmTarget(-0.16, -0.10 + 0.01 * chuckle, 0.62, elbow: V3(0.8, -0.8, -0.2)), tap = ArmTarget(-0.18, -0.20 + 0.07 * scroll, 0.60, elbow: V3(0.9, -0.7, -0.2))
-        f.pose.armR = f.pose.armR.mixed(hold, k).mixed(ArmTarget(0.28, 0.42, 0.84, elbow: V3(0.8, -0.8, 0)), selfie)
-        f.pose.armL = f.pose.armL.mixed(tap, k * (1 - laugh)).mixed(ArmTarget(0.34, 0.24, 0.42, elbow: V3(0.9, -0.9, -0.2)), selfie)
-        if laugh > 0.5 || selfie > 0.5 { f.expression = .happy }
+    /// One arm circles over the head, then both wave everybody in: come on, everyone.
+    static func invite(_ t: Float, _ length: Float) -> Frame {
+        var f = Frame(pose: standing(t), expression: .happy)
+        let k = span(t, 0, length - 0.6, ease: 0.45), call = span(t, 0.1, 1.5, ease: 0.5), beckon = span(t, 1.5, length - 0.5, ease: 0.5)
+        let round = t * 7.5, wave = sin(t * 8.5), bounce = 0.5 - 0.5 * cos(t * 8.5)
+        f.pose.hipsPosition += V3(0.045 * sin(t * 4.25) * k, -0.035 * bounce * k, 0)
+        f.pose.hips = f.pose.hips * .turn(roll: 5 * sin(t * 4.25) * k)
+        f.pose.chest = .turn(pitch: -4 * k, yaw: 8 * sin(t * 4.25) * k)
+        f.pose.head = .turn(pitch: -4 * k + 4 * bounce * k, roll: 6 * sin(t * 4.25) * k)
+        let high = ArmTarget(0.26 + 0.12 * cos(round), 0.86, 0.14 + 0.12 * sin(round), elbow: V3(1, 0, -0.3))
+        let come = ArmTarget(0.44, 0.06 + 0.14 * wave, 0.56 - 0.12 * wave, elbow: V3(0.8, -0.8, -0.2))
+        f.pose.armR = f.pose.armR.mixed(high, call).mixed(come, beckon)
+        f.pose.armL = f.pose.armL.mixed(.onHip, call).mixed(come, beckon)
         return f
     }
 
@@ -315,7 +312,7 @@ extension Pastime {
     /// Which way they turn for it; nil leaves them as they stand.
     func facing(_ t: Float) -> Float? {
         switch self {
-        case .highFive, .wave, .bow, .knock, .nap, .meditate, .dangle: return 0        // to the viewer
+        case .highFive, .wave, .bow, .invite, .knock, .nap, .meditate, .dangle: return 0        // to the viewer
         case .pushUps: return 74
         // Whoever is about to be scared looks the other way.
         case let .scare(side, sneaks) where !sneaks && t < Self.boo + 0.35: return side == 0 ? -72 : 72

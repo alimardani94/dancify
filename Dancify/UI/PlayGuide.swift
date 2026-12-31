@@ -7,8 +7,8 @@ struct PlayGuide: View {
 
     private static let tips: [(icon: String, title: String, detail: String)] = [
         ("music.note", "Play some music", "They dance to anything playing on your Mac. macOS asks you to allow this the first time."),
-        ("hand.draw", "Drag", "Pick them up by any part of the body. Let go in the air and they fall. Throw them hard and they get hurt."),
-        ("cursorarrow.click.2", "Click or double-click", "Click to poke them, double-click for a high five."),
+        ("hand.draw", "Drag", "Pick them up, or pull an arm or a leg and it follows you. Let go in the air and they fall. Throw them hard and they get hurt."),
+        ("cursorarrow.click.2", "Click or double-click", "Every part of the body reacts in its own way. Double-click for a high five."),
         ("hand.wave", "Wave or stroke", "Move the pointer from side to side near them, or stroke their head."),
         ("arrow.triangle.2.circlepath", "Scroll", "Scroll on a dancer to turn them round."),
         ("figure.2", "Bring two together", "Bump one into another, then put them down gently and they spin around. Or drop one on another’s shoulders."),

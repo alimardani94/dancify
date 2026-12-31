@@ -90,6 +90,15 @@ extension Move {
         }
     }
 
+    /// For music of no particular kind: the ones that look best come round more often than the jokes.
+    var appeal: Double {
+        switch self {
+        case .groove, .bodyWave, .hipSway, .vogue, .popTurn, .salsaTurn, .spin, .shuffle, .handsUp, .snapStep, .shimmy: 0.22
+        case .floss, .robot, .twist, .cabbagePatch, .harlemShake, .pogo, .monkey: -0.22
+        default: 0
+        }
+    }
+
     /// Snappy moves keep their hard stops; everything else flows.
     var isSnappy: Bool { self == .robot }
     /// Beats of a routine that is worth seeing to the end; everything else can stop on any phrase.
@@ -208,7 +217,7 @@ struct Choreographer: Sendable {
         if feel.style != .general {
             // Mostly its own dances, with a neighbouring move now and then.
             if feel.style.moves.contains(move) { score += 1.9 } else if !feel.style.neighbours.contains(move) { score -= 1.6 }
-        } else if c.style != .general { score -= 2.4 }
+        } else if c.style != .general { score -= 2.4 } else { score += move.appeal }
         return score
     }
 

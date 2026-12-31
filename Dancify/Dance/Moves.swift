@@ -119,57 +119,82 @@ enum Move: String, CaseIterable, Sendable {
 
     // MARK: Moves
 
-    private static func groove(_ b: Float, _ e: Float) -> Pose {
-        var p = Pose()
-        let s = swing(b), dip = hit(b)
-        p.hipsPosition = V3(0.065 * s * e, 0.805 - 0.055 * dip * e, 0)
-        p.hips = .turn(yaw: 10 * s, roll: 5 * s)
-        p.spine = .turn(pitch: 4 + 4 * dip, roll: -5 * s)
-        p.chest = .turn(yaw: -18 * s * e, roll: -4 * s)
-        p.head = .turn(pitch: 9 * dip - 3, yaw: 10 * s, roll: 5 * s)
-        // Weight sits on one foot while the other heel lifts.
-        p.footL = foot(0.13, 0.035 * max(0, -s), 0, yaw: 16, pitch: 18 * max(0, -s))
-        p.footR = foot(-0.13, 0.035 * max(0, s), 0, yaw: -16, pitch: 18 * max(0, s))
-        p.armL = ArmTarget(0.22, -0.42 + 0.10 * s, 0.48 - 0.30 * s * e)
-        p.armR = ArmTarget(0.22, -0.42 - 0.10 * s, 0.48 + 0.30 * s * e)
-        return p
+    /// Picks the feet up while a phrase goes from one part into the next, `u` from 0 to 1.
+    private static func stepOver(_ p: inout Pose, _ u: Float) {
+        p.footL.position.y += 0.045 * sin(.pi * min(1, u / 0.6))
+        p.footR.position.y += 0.045 * sin(.pi * max(0, (u - 0.4) / 0.6))
     }
 
+    /// Four beats of loose steps from side to side, then a slow roll through the body under one rising arm. The next eight go the other way.
+    private static func groove(_ b: Float, _ e: Float) -> Pose {
+        let t = bar(b, 8), s = swing(b, snap: 1.4), dip = hit(b), late = swing(b - 0.10, snap: 1.2), moving = 1 - s * s
+        var p = Pose()
+        p.hipsPosition = V3(0.100 * s * e, 0.800 - 0.045 * dip * e, 0)
+        p.hips = .turn(yaw: 12 * s, roll: 7 * s * e)
+        p.spine = .turn(pitch: 4 + 3 * dip, roll: -7 * s)
+        p.chest = .turn(yaw: -20 * late * e, roll: -6 * late)
+        p.head = .turn(pitch: 8 * dip - 5, yaw: 12 * late, roll: 6 * late)
+        // Weight goes onto one foot while the other closes in on its toes.
+        p.footL = foot(0.130 + 0.055 * s, 0.030 * max(0, -s) + 0.030 * moving, 0, yaw: 16, pitch: 22 * max(0, -s))
+        p.footR = foot(-0.130 + 0.055 * s, 0.030 * max(0, s) + 0.030 * moving, 0, yaw: -16, pitch: 22 * max(0, s))
+        p.armL = ArmTarget(0.30 + 0.10 * late, -0.36 + 0.16 * late, 0.44 - 0.26 * late * e, elbow: V3(0.8, -0.6, -0.5))
+        p.armR = ArmTarget(0.30 - 0.10 * late, -0.36 - 0.16 * late, 0.44 + 0.26 * late * e, elbow: V3(0.8, -0.6, -0.5))
+
+        var roll = Pose()
+        func ripple(_ delay: Float) -> Float { sin(2 * .pi * (t - 4 - delay) / 4) * e }
+        let pop = bump(t, 6, of: 8) - bump(t, 7, of: 8), rise = by(t, 6.2, 1.8) - by(t, 8, 1.3)
+        roll.hipsPosition = V3(-0.055 + 0.05 * pop, 0.780 - 0.020 * dip + 0.020 * ripple(0.6), 0.035 * ripple(0.8))
+        roll.hips = .turn(pitch: -8 * ripple(0.8), yaw: -10, roll: -5 + 9 * pop * e)
+        roll.spine = .turn(pitch: 9 * ripple(0.5), roll: 5 - 7 * pop * e)
+        roll.chest = .turn(pitch: -11 * ripple(0.2) - 3, yaw: 14, roll: -7 * rise)
+        roll.head = .turn(pitch: 7 * ripple(0) - 5 * rise, yaw: 16 * rise - 6, roll: 7 * rise)
+        roll.footL = foot(0.175, 0, 0.04, yaw: 24)
+        roll.footR = foot(-0.165, 0.020, -0.02, yaw: -20, pitch: 14)
+        roll.armL = ArmTarget(0.46, -0.44, 0.40, elbow: V3(0.8, -0.5, -0.4)).mixed(ArmTarget(0.40, 0.84, 0.14, elbow: V3(0.9, -0.2, -0.3), wrist: .turn(roll: -22)), rise)
+        roll.armR = .onHip
+        let over = by(t, 4.4, 1.0) - by(t, 8, 1.0)
+        p = p.mixed(roll, over)
+        stepOver(&p, over)
+        return alternating(b, every: 8, p)
+    }
+
+    /// Side steps with arms that open wide and clap on two and four: in front first, then over the head with a knee up.
     private static func stepClap(_ b: Float, _ e: Float) -> Pose {
         var p = Pose()
-        let s = swing(b, snap: 1.6)
-        let travel = frac(b)
-        let lift = 0.075 * sin(.pi * travel) * e
+        let t = bar(b, 8), s = swing(b, snap: 1.6), travel = frac(b), lift = 0.075 * sin(.pi * travel) * e
         let toLeft = Int(b.rounded(.down)) % 2 != 0   // moving from -1 back to +1
+        let high = by(t, 4.4, 1.2) - by(t, 8, 1.2)
         p.hipsPosition = V3(0.15 * s, 0.800 - 0.05 * hit(b), 0)
-        p.hips = .turn(yaw: -8 * s, roll: -4 * s)
-        p.spine = .turn(pitch: 6, roll: 5 * s)
-        p.chest = .turn(yaw: 14 * s)
-        p.head = .turn(pitch: 6 * hit(b), roll: -7 * s)
+        p.hips = .turn(yaw: -8 * s, roll: 6 * s * e)
+        p.spine = .turn(pitch: 5 - 4 * high, roll: -5 * s)
+        p.chest = .turn(pitch: -5 * high, yaw: 16 * s, roll: -5 * s)
+        p.head = .turn(pitch: 6 * hit(b) - 6 * high, yaw: 8 * s, roll: -7 * s)
         // The leading foot steps out early, the trailing foot closes late.
-        let lead = swing(b + 0.12, snap: 2.4), trail = swing(b - 0.14, snap: 2.4)
-        p.footL = foot(0.10 + 0.15 * (toLeft ? lead : trail), toLeft ? lift : lift * 0.7, 0, yaw: 12)
-        p.footR = foot(-0.10 + 0.15 * (toLeft ? trail : lead), toLeft ? lift * 0.7 : lift, 0, yaw: -12)
-        let clap = pow(hit(b), 3)
-        let open = ArmTarget(0.42, -0.30, 0.52, elbow: V3(0.9, -0.5, -0.2))
-        p.armL = open.mixed(.clapped, clap)
+        let lead = swing(b + 0.12, snap: 2.4), trail = swing(b - 0.14, snap: 2.4), knee = 0.09 * high * e
+        p.footL = foot(0.10 + 0.15 * (toLeft ? lead : trail), (toLeft ? lift : lift * 0.7) + knee * smooth(-s), 0.6 * knee * smooth(-s), yaw: 12, pitch: 130 * knee * smooth(-s))
+        p.footR = foot(-0.10 + 0.15 * (toLeft ? trail : lead), (toLeft ? lift * 0.7 : lift) + knee * smooth(s), 0.6 * knee * smooth(s), yaw: -12, pitch: 130 * knee * smooth(s))
+        let clap = pow(hit(b / 2 + 0.5), 3)
+        let open = ArmTarget(0.80, -0.06, 0.34, elbow: V3(0.6, -0.8, -0.3)), above = ArmTarget(0.66, 0.60, 0.20, elbow: V3(0.9, -0.2, -0.3))
+        p.armL = open.mixed(.clapped, clap).mixed(above.mixed(ArmTarget(-0.28, 0.88, 0.22, elbow: V3(1, 0, -0.1)), clap), high)
         p.armR = p.armL
         return p
     }
 
+    /// Arms high and swaying, then down into the knees together and up again with a burst on the one.
     private static func handsUp(_ b: Float, _ e: Float) -> Pose {
         var p = Pose()
-        let s = swing(b * 0.5, snap: 0.9), dip = hit(b)
-        p.hipsPosition = V3(-0.085 * s * e, 0.805 - 0.05 * dip * e, 0)
-        p.hips = .turn(roll: 7 * s)
-        p.spine = .turn(roll: -8 * s)
-        p.chest = .turn(pitch: -6, roll: -9 * s)
-        p.head = .turn(pitch: -8 + 8 * dip, roll: -8 * s)
-        p.footL = foot(0.15, 0, 0, yaw: 18, pitch: 0)
-        p.footR = foot(-0.15, 0, 0, yaw: -18, pitch: 0)
-        let y: Float = 0.90 - 0.10 * dip
-        p.armL = ArmTarget(0.16 + 0.34 * s, y, 0.12, elbow: V3(0.9, 0, -0.2))
-        p.armR = ArmTarget(0.16 - 0.34 * s, y, 0.12, elbow: V3(0.9, 0, -0.2))
+        let t = bar(b, 8), s = swing(b * 0.5, snap: 0.9), dip = hit(b), late = swing(b * 0.5 - 0.08, snap: 0.9)
+        let sink = by(t, 6.8, 1.7) - by(t, 8, 0.75), burst = bump(t, 8.1, of: 8, width: 0.6)
+        p.hipsPosition = V3(-0.095 * s * e, 0.805 - 0.05 * dip * e - 0.12 * sink, -0.04 * sink)
+        p.hips = .turn(pitch: 9 * sink, roll: 8 * s)
+        p.spine = .turn(pitch: 9 * sink, roll: -9 * s)
+        p.chest = .turn(pitch: -6 - 6 * burst + 8 * sink, yaw: 9 * late, roll: -10 * late)
+        p.head = .turn(pitch: -8 + 8 * dip - 6 * burst - 10 * sink, yaw: -7 * late, roll: -8 * late)
+        p.footL = foot(0.16, 0.022 * max(0, s) * (1 - sink), 0, yaw: 20, pitch: 16 * max(0, s) * (1 - sink))
+        p.footR = foot(-0.16, 0.022 * max(0, -s) * (1 - sink), 0, yaw: -20, pitch: 16 * max(0, -s) * (1 - sink))
+        let y: Float = 0.88 - 0.10 * dip, low = ArmTarget(0.10, -0.24 - 0.06 * dip, 0.56, elbow: V3(0.9, -0.6, -0.2))
+        p.armL = ArmTarget(0.20 + 0.34 * late, y, 0.12, elbow: V3(0.9, 0, -0.2), wrist: .turn(roll: -18 * late)).mixed(low, sink)
+        p.armR = ArmTarget(0.20 - 0.34 * late, y, 0.12, elbow: V3(0.9, 0, -0.2), wrist: .turn(roll: -18 * late)).mixed(low, sink)
         return p
     }
 
@@ -410,19 +435,22 @@ enum Move: String, CaseIterable, Sendable {
         return p
     }
 
+    /// Both palms to the ceiling, then one after the other with the shoulders turning into it.
     private static func raiseRoof(_ b: Float, _ e: Float) -> Pose {
         var p = Pose()
-        let push = hit(b), s = swing(b * 0.5, snap: 1.3)
-        p.hipsPosition = V3(0.075 * s * e, 0.755 + 0.055 * push, 0)
-        p.hips = .turn(roll: 6 * s)
-        p.spine = .turn(pitch: 5 - 7 * push, roll: -6 * s)
-        p.chest = .turn(yaw: 8 * s, roll: -4 * s)
-        p.head = .turn(pitch: 4 - 12 * push, roll: 5 * s)
-        p.footL = foot(0.16, 0.03 * max(0, -s), 0, yaw: 18, pitch: 14 * max(0, -s))
-        p.footR = foot(-0.16, 0.03 * max(0, s), 0, yaw: -18, pitch: 14 * max(0, s))
+        let t = bar(b, 8), push = hit(b), s = swing(b * 0.5, snap: 1.3), one = by(t, 4.3, 0.9) - by(t, 8, 0.9), side = swing(b, snap: 1.2)
+        p.hipsPosition = V3((0.080 * s * (1 - one) + 0.085 * side * one) * e, 0.755 + 0.050 * push, 0)
+        p.hips = .turn(yaw: 8 * side * one, roll: 6 * s * (1 - one) + 8 * side * one)
+        p.spine = .turn(pitch: 5 - 7 * push, roll: -6 * s * (1 - one) - 7 * side * one)
+        p.chest = .turn(yaw: 8 * s * (1 - one) - 20 * side * one * e, roll: -4 * s * (1 - one) - 6 * side * one)
+        p.head = .turn(pitch: 4 - 12 * push * (1 - one) - 4 * one, yaw: 10 * side * one, roll: 5 * s)
+        let l = max(0, -s) * (1 - one) + max(0, -side) * one, r = max(0, s) * (1 - one) + max(0, side) * one
+        p.footL = foot(0.17, 0.03 * l, 0, yaw: 20, pitch: 16 * l)
+        p.footR = foot(-0.17, 0.03 * r, 0, yaw: -20, pitch: 16 * r)
         // Palms flat to the ceiling.
-        p.armL = ArmTarget(0.36, 0.40 + 0.44 * push, 0.16, elbow: V3(1, -0.5, -0.1), wrist: .turn(pitch: -70))
-        p.armR = p.armL
+        func arm(_ up: Float) -> ArmTarget { ArmTarget(0.36, 0.34 + 0.50 * up, 0.18, elbow: V3(1, -0.5, -0.1), wrist: .turn(pitch: -70)) }
+        p.armL = arm(push * (1 - one) + (0.5 + 0.5 * side) * one)
+        p.armR = arm(push * (1 - one) + (0.5 - 0.5 * side) * one)
         return p
     }
 
@@ -539,15 +567,23 @@ enum Move: String, CaseIterable, Sendable {
     private static func slowSway(_ b: Float, _ e: Float) -> Pose {
         var p = Pose()
         let s = cos(.pi * b / 2), late = cos(.pi * (b - 0.35) / 2)
-        p.hipsPosition = V3(0.065 * s, 0.808 - 0.008 * hit(b), 0)
-        p.hips = .turn(yaw: 5 * s, roll: 5 * s)
-        p.spine = .turn(pitch: 2, roll: -4 * late)
-        p.chest = .turn(yaw: -7 * late, roll: -3 * late)
-        p.head = .turn(pitch: 2 + 3 * hit(b), yaw: 6 * late, roll: 5 * late)
+        p.hipsPosition = V3(0.075 * s, 0.806 - 0.010 * hit(b), 0.012 * sin(.pi * b))
+        p.hips = .turn(yaw: 6 * s, roll: 6 * s)
+        p.spine = .turn(pitch: 2, roll: -6 * late)
+        p.chest = .turn(pitch: -2, yaw: -9 * late, roll: -4 * late)
+        p.head = .turn(pitch: 1 + 3 * hit(b), yaw: 9 * late, roll: 6 * late)
         p.footL = foot(0.12, 0.018 * max(0, -s), 0, yaw: 14, pitch: 11 * max(0, -s))
         p.footR = foot(-0.12, 0.018 * max(0, s), 0, yaw: -14, pitch: 11 * max(0, s))
-        p.armL = ArmTarget(0.20, -0.82, 0.22 - 0.10 * late)
-        p.armR = ArmTarget(0.20, -0.82, 0.22 + 0.10 * late)
+        // One arm floats up to the side as the other comes down, the hand always a little behind.
+        let low = ArmTarget(0.26, -0.80, 0.26, elbow: V3(0.7, -0.4, -0.6)), wide = ArmTarget(0.74, 0.12, 0.34, elbow: V3(0.4, -0.8, -0.4))
+        func arm(_ delay: Float) -> ArmTarget {
+            let up = 0.5 - 0.5 * cos(2 * .pi * (b - delay) / 8), going = sin(2 * .pi * (b - delay) / 8)
+            var a = low.mixed(wide, up)
+            a.wrist = .turn(roll: (delay > 0 ? 1 : -1) * 26 * going)
+            return a
+        }
+        p.armL = arm(0)
+        p.armR = arm(4)
         return p
     }
 
@@ -724,17 +760,20 @@ enum Move: String, CaseIterable, Sendable {
     /// Step to the side, touch, and snap the fingers on the beat.
     private static func snapStep(_ b: Float, _ e: Float) -> Pose {
         var p = Pose()
-        let s = swing(b, snap: 1.4), moving = 1 - s * s, snap = pow(hit(b), 4)
-        p.hipsPosition = V3(0.105 * s * e, 0.800 - 0.035 * hit(b), 0)
-        p.hips = .turn(yaw: 9 * s, roll: 4 * s)
-        p.spine = .turn(pitch: 4, roll: -4 * s)
-        p.chest = .turn(yaw: 12 * s, roll: -3 * s)
-        p.head = .turn(pitch: 7 * hit(b) - 3, yaw: -4 * s, roll: 4 * s)
+        let s = swing(b, snap: 1.4), late = swing(b - 0.08, snap: 1.2), moving = 1 - s * s, snap = pow(hit(b), 4)
+        p.hipsPosition = V3(0.110 * s * e, 0.798 - 0.038 * hit(b), 0)
+        p.hips = .turn(yaw: 10 * s, roll: 7 * s * e)
+        p.spine = .turn(pitch: 4, roll: -7 * s)
+        p.chest = .turn(yaw: 15 * late, roll: -5 * late)
+        p.head = .turn(pitch: 7 * hit(b) - 4, yaw: 9 * late, roll: 6 * late)
         // The free foot closes in and only touches with its toes.
         p.footL = foot(0.125 + 0.055 * s, 0.030 * max(0, -s) + 0.030 * moving, 0, yaw: 14, pitch: 22 * max(0, -s))
         p.footR = foot(-0.125 + 0.055 * s, 0.030 * max(0, s) + 0.030 * moving, 0, yaw: -14, pitch: 22 * max(0, s))
-        p.armL = ArmTarget(0.36 + 0.08 * s, -0.30 + 0.16 * snap, 0.50, elbow: V3(0.6, -0.9, -0.2), wrist: .turn(pitch: -30 * snap))
-        p.armR = ArmTarget(0.36 - 0.08 * s, -0.30 + 0.16 * snap, 0.50, elbow: V3(0.6, -0.9, -0.2), wrist: .turn(pitch: -30 * snap))
+        // The hand on the side they step to snaps up high, the other one low.
+        let low = ArmTarget(0.22, -0.46 + 0.08 * snap, 0.48, elbow: V3(0.7, -0.8, -0.3), wrist: .turn(pitch: -20 * snap))
+        let high = ArmTarget(0.62, 0.34 + 0.10 * snap, 0.36, elbow: V3(0.6, -0.9, -0.2), wrist: .turn(pitch: -30 * snap))
+        p.armL = low.mixed(high, 0.5 + 0.5 * late)
+        p.armR = low.mixed(high, 0.5 - 0.5 * late)
         return p
     }
 

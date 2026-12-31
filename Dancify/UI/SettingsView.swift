@@ -37,6 +37,11 @@ struct SettingsView: View {
                 Picker("When to dance", selection: $model.danceMode) {
                     ForEach(AppModel.DanceMode.allCases) { Text($0.label).tag($0) }
                 }
+                Toggle(isOn: $model.dancesInSilence) {
+                    Text("Dance without music now and then")
+                    Text("While it’s quiet, one of them calls “Let’s start dancing!” and everybody joins in for a while.")
+                }
+                .disabled(model.danceMode == .always)
                 StylePicker()
                 Toggle("Everyone dances the same routine", isOn: $model.inSync)
                 Toggle(isOn: $model.partyLights) {

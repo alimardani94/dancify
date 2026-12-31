@@ -75,6 +75,8 @@ final class AppModel {
     /// Height of an average dancer, in points.
     var size: Double { didSet { save("size", size); dancers.values.forEach { $0.resize(size) }; arrange() } }
     var danceMode: DanceMode { didSet { save("danceMode", danceMode.rawValue) } }
+    /// Without music they call each other to dance now and then.
+    var dancesInSilence: Bool { didSet { save("dancesInSilence", dancesInSilence); if !dancesInSilence { impromptu.stop() } } }
     var inSync: Bool { didSet { save("inSync", inSync) } }
     var gravity: Bool { didSet { save("gravity", gravity) } }
     /// Dance at 60 frames a second instead of 30, at about twice the processor use.
@@ -103,13 +105,18 @@ final class AppModel {
     @ObservationIgnored private var nextLook = 0.0
     @ObservationIgnored private var director = IdleDirector(seed: .random(in: 1...UInt64.max))
     @ObservationIgnored private var bumps = Bumps()
+    @ObservationIgnored private var impromptu = Impromptu()
+    /// Everybody is dancing without music right now.
+    private(set) var isImpromptu = false
+    @ObservationIgnored private(set) lazy var shout = ShoutBubble()
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["size": 200.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "extraSmooth": false, "pausesItself": true, "makesRoom": false, "noticesDay": true])
+        d.register(defaults: ["size": 200.0, "danceMode": DanceMode.withMusic.rawValue, "gravity": true, "onTop": true, "inSync": false, "dancesInSilence": true, "extraSmooth": false, "pausesItself": true, "makesRoom": false, "noticesDay": true])
         size = d.double(forKey: "size")
         danceMode = DanceMode(rawValue: d.string(forKey: "danceMode") ?? "") ?? .withMusic
         inSync = d.bool(forKey: "inSync")
+        dancesInSilence = d.bool(forKey: "dancesInSilence")
         extraSmooth = d.bool(forKey: "extraSmooth")
         gravity = d.bool(forKey: "gravity")
         onTop = d.bool(forKey: "onTop")
@@ -287,6 +294,7 @@ final class AppModel {
         save("onStage", onStage)
         dancers.removeValue(forKey: id)?.close()
         if bubble.speaker == id { pass(on: []) }
+        if shout.speaker == id { shout.hide() }
         arrange()
     }
 
@@ -555,7 +563,7 @@ final class AppModel {
         if !music.isProblem, let message = focus.message { return message }
         return switch music.status {
         case .starting: "Getting ready to listen…"
-        case .silent: danceMode == .always ? "Dancing without music." : "Play some music and they’ll dance."
+        case .silent: danceMode == .always || isImpromptu ? "Dancing without music." : "Play some music and they’ll dance."
         case .listening(bpm: 0): "Finding the beat…"
         case let .listening(bpm):
             switch style ?? music.heardStyle {
@@ -568,6 +576,7 @@ final class AppModel {
     }
 
     private func showOrHide() {
+        if isOutOfSight { impromptu.stop(); shout.hide() }
         dancers.values.forEach { $0.setHidden(isOutOfSight) }
         if !isOutOfSight { restack() }
         pass(on: [])
@@ -627,6 +636,41 @@ final class AppModel {
     private var everybody: [IdleDirector.Dancer] { dancers.values.map(\.idle).sorted { $0.id < $1.id } }
 
     /// Whether there is somebody to fight with.
+    // MARK: Dancing without music
+
+    /// Nothing plays, and nobody is asked to be quiet.
+    private var isSilent: Bool { !music.isPlaying && danceMode != .always && focus.phase == nil && !isMakingRoom }
+    var canStartDancing: Bool { isSilent && impromptu.phase == .none && !director.hasRequest }
+    @discardableResult func startDancing(_ id: String) -> Bool {
+        guard canStartDancing, let dancer = dancers[id], dancer.canInvite else { return false }
+        impromptu.call(id)
+        // Whatever else was arranged is off.
+        director.reset()
+        dancer.invite()
+        return true
+    }
+
+    /// Somebody to call the others, if this is a good moment.
+    private var caller: String? {
+        #if DEBUG
+        if RenderSheet.isCapturing { return nil }       // trial runs ask for it
+        #endif
+        guard dancesInSilence, isSilent, !isLate, director.isFree, !bubble.isShown else { return nil }
+        return onStage.filter { dancers[$0]?.feelsLikeDancing == true }.randomElement()
+    }
+
+    private func dancePerhaps(_ dt: Double) {
+        if !isSilent { if music.isPlaying { impromptu.rest() } else if impromptu.phase != .none { impromptu.stop() } }
+        if let id = impromptu.update(dt, caller: caller) { director.reset(); dancers[id]?.invite() }
+        // Picked up or knocked over in the middle of the call: some other time.
+        if case let .calling(id) = impromptu.phase, dancers[id]?.isInviting != true { impromptu.rest() }
+        if isImpromptu != impromptu.isDancing { isImpromptu = impromptu.isDancing }
+        music.imagined = impromptu.isDancing ? impromptu.energy : nil
+        if let line = impromptu.line {
+            if case let .calling(id) = impromptu.phase { shout.say(line, from: id) }
+        } else if shout.speaker != nil { shout.hide() }
+    }
+
     var canMeet: Bool { dancers.count > 1 && !director.hasRequest && !isMakingRoom }
     func meet(_ id: String, _ kind: Pastime.Meeting) {
         for (id, order) in director.bring(id, kind, everybody) { dancers[id]?.follow(order, asked: true) }
@@ -723,8 +767,9 @@ final class AppModel {
             : isSaving ? (isFast ? 30 : 20) : extraSmooth || isFast ? 60 : 30
         ticker?.rate = rate
         let always = danceMode == .always
+        dancePerhaps(dt)
         // Nobody dances in front of somebody who has work to do. The break is for that.
-        let isDancing = focus.phase != .focus && (always || music.isPlaying || focus.phase == .rest)
+        let isDancing = focus.phase != .focus && (always || music.isPlaying || focus.phase == .rest || impromptu.isDancing)
         director.temper = focus.phase == .focus ? .quiet : isLate ? .sleepy : .usual
         if isDancing { director.reset() }
         if isMakingRoom { director.reset() } else if !isDancing || director.hasRequest {
@@ -746,6 +791,7 @@ final class AppModel {
             // Whoever is left takes over.
             if let dancer = dancers[speaker] { dancer.carry(bubble) } else { pass(on: []) }
         }
+        if let speaker = shout.speaker { if let dancer = dancers[speaker] { dancer.carry(shout) } else { shout.hide() } }
         Painter.shared.finish()
     }
 }

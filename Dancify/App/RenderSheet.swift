@@ -94,6 +94,40 @@ enum RenderSheet {
             }
             return true
         }
+        // `--holds <folder>` pulls somebody by each limb: left alone at first, out to the side, up into the air, and let go. One row each.
+        if let i = args.firstIndex(of: "--holds"), i + 1 < args.count {
+            let folder = URL(fileURLWithPath: args[i + 1])
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var pictures: [NSImage] = []
+            for (who, joint, facing) in [(0, Joint.footL, Float(0)), (1, .footR, 0), (0, .shinL, 0), (9, .footL, 70), (0, .handL, 0), (1, .handR, 0)] {
+                let stage = StageScene(CharacterSculptor.build(CharacterSpec.roster[who])), skeleton = stage.rig.skeleton
+                var sim = BodySim(skeleton: skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3, facing: facing)
+                let world = BodySim.Surroundings()
+                for _ in 0..<30 { sim.step(1 / 60, world) }
+                var at = sim.screenPoint(skeleton.solve(sim.pose)[joint])
+                sim.grab(joint, at: at)
+                let out: Double = [.footR, .shinR, .handR].contains(joint) ? -1 : 1
+                for f in 0..<336 {
+                    if f >= 24, f < 84 { at.x += 1.5 * out } else if f >= 84, f < 150 { at.y += 2.6 } else if f >= 170, f < 230 { at.x += 7 * sin(Double(f - 170) / 9) }
+                    if f < 240 { sim.drag(to: at) } else if f == 240 { sim.release(world) }
+                    sim.step(1 / 60, world)
+                    stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, facing: sim.facing)
+                    if f % 21 == 20 { pictures.append(Snapshot.render(stage, side: 340)) }
+                }
+            }
+            save(pictures, columns: 16, side: 190, to: folder.appending(path: "holds.png"))
+            NSApp.terminate(nil)
+            return true
+        }
+        // `--touches <folder>` clicks somebody on every part of the body, one row each; `--model person.glb` picks who.
+        if let i = args.firstIndex(of: "--touches"), i + 1 < args.count {
+            let file = args.firstIndex(of: "--model").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+            Task {
+                do { try await touches(of: file, to: URL(fileURLWithPath: args[i + 1])) } catch { print(error) }
+                NSApp.terminate(nil)
+            }
+            return true
+        }
         guard let i = args.firstIndex(of: "--render-sheet"), i + 1 < args.count else { return false }
         let folder = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -143,7 +177,7 @@ enum RenderSheet {
             stage.update(f.pose, expression: f.expression, squash: 0, height: 0, dt: 0, chair: f.chair, prop: f.prop, facing: facing)
             return Snapshot.render(stage, side: 340)
         }
-        let more: [Pastime] = [.phone, .coffee, .juggle, .pushUps, .starJumps, .nap, .meditate, .knock, .dangle]
+        let more: [Pastime] = [.invite, .coffee, .juggle, .pushUps, .starJumps, .nap, .meditate, .knock, .dangle]
         for (name, people) in [("alone", [0, 4, 7, 1, 9, 6, 13, 5, 2])] {
             save(zip(more, people).flatMap { p, who in (0..<14).map { scene(p, stages[who % stages.count], p.length * (Float($0) + 0.5) / 14) } }, columns: 14, side: 190, to: folder.appending(path: "\(name).png"), zoom: 1.2)
         }
@@ -452,6 +486,31 @@ enum RenderSheet {
     }
 
     /// `Dancify --render-model <file> <png>`: a model standing, dancing, falling and getting up.
+    private static func touches(of file: URL?, to folder: URL) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var person: StageScene?
+        if let file { person = StageScene(rig: try ModelRig(scene: try await ModelLibrary.scene(file))) }
+        let name = file?.deletingPathExtension().lastPathComponent ?? "touches"
+        for (sheet, spots) in [Array(Spot.allCases.prefix(7)), Array(Spot.allCases.dropFirst(7))].enumerated() {
+            var pictures: [NSImage] = []
+            for (n, spot) in spots.enumerated() {
+                let stage = person ?? StageScene(CharacterSculptor.build(CharacterSpec.roster[[0, 1, 4, 9][n % 4]])), skeleton = stage.rig.skeleton
+                var sim = BodySim(skeleton: skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3, facing: spot == .back ? 180 : 0)
+                for f in 0..<96 {
+                    if f == 8 {
+                        let place = spot.example(on: skeleton.solve(sim.pose), headSize: skeleton.headSize), at = sim.screenPoint(place.at), found = sim.spot(place.joint, at: at)
+                        if found.spot != spot { print(name, spot, "was taken for", found.spot) }
+                        sim.poke(place.joint, at: at)
+                    }
+                    sim.step(1 / 60, .init())
+                    stage.update(sim.pose, expression: sim.expression, squash: sim.squash, height: sim.height, dt: 1 / 60, facing: sim.facing)
+                    if f % 12 == 11 { pictures.append(Snapshot.render(stage, side: 440)) }
+                }
+            }
+            save(pictures, columns: 8, side: 300, to: folder.appending(path: "\(name)\(sheet + 1).png"), zoom: 1.2)
+        }
+    }
+
     private static func renderModel(_ file: URL, to png: URL) async {
         do {
             let scene = try await ModelLibrary.scene(file)
@@ -523,7 +582,7 @@ enum RenderSheet {
                 if f % 12 == 11 { touches.append(Snapshot.render(stage, side: 420)) }
             }
             save(touches, columns: 8, side: 300, to: png.deletingPathExtension().appendingPathExtension("touch.png"), zoom: 1.25)
-            // Picked up by a foot, hanging upside down, then dropped.
+            // Held by a foot: pulled out to the side, lifted, swung.
             var upside = BodySim(skeleton: rig.skeleton, signature: .groove, camera: StageCamera(side: 420), position: SIMD2(600, 0), seed: 3), hanging: [NSImage] = []
             stage.update(.standing, expression: .neutral, squash: 0, height: 0, dt: 0)
             upside.step(1 / 60, .init())
@@ -642,6 +701,13 @@ enum RenderSheet {
         if args.contains("--party") { AppModel.shared.partyLights = true; AppModel.shared.danceMode = .always }
         // `--line-up 8` presses that button after so many seconds.
         if let i = args.firstIndex(of: "--line-up"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task { try? await Task.sleep(for: .seconds(wait)); AppModel.shared.lineUp() } }
+        // `--lets-dance 6` has somebody call the others after so many seconds, as soon as they can.
+        if let wait = seconds("--lets-dance") { Task {
+            try? await Task.sleep(for: .seconds(wait))
+            // Right after dropping in they may be busy with each other.
+            while !AppModel.shared.onStage.contains(where: AppModel.shared.startDancing) { try? await Task.sleep(for: .seconds(0.25)) }
+            print("called at \(Date().timeIntervalSince(started)) s")
+        } }
         // `--spin 6` has two of them spin around together after so many seconds.
         if let i = args.firstIndex(of: "--spin"), i + 1 < args.count, let wait = Double(args[i + 1]) { Task {
             for id in CharacterSpec.roster.prefix(2).map(\.id) { await AppModel.shared.add(id) }
@@ -750,7 +816,7 @@ enum RenderSheet {
                 }
                 try? picture.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])?.write(to: folder.appending(path: "\(mark)desktop.png"))
             }
-            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\nicons: \(AppModel.shared.icons.status) \(AppModel.shared.icons.icons)\ndoing: \(AppModel.shared.dancers.map { "\($0.key): \($0.value.doing)" })\nbubble: \(AppModel.shared.bubble.status)\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
+            try? "music: \(AppModel.shared.music.status)\nstage: \(AppModel.shared.onStage)\ndances: \(AppModel.shared.dances.map(\.name))\nplaces: \(AppModel.shared.places)\nicons: \(AppModel.shared.icons.status) \(AppModel.shared.icons.icons)\ndoing: \(AppModel.shared.dancers.map { "\($0.key): \($0.value.doing)" })\nbubble: \(AppModel.shared.bubble.status)\nshout: \(AppModel.shared.shout.status)\npause: \(AppModel.shared.pause.map { "\($0)" } ?? "none")\nerror: \(AppModel.shared.importError ?? "none")".write(to: folder.appending(path: "\(mark)status.txt"), atomically: true, encoding: .utf8)
           }
         }
         return true
@@ -796,6 +862,29 @@ enum RenderSheet {
         }
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
         print("wrote \(url.path)")
+    }
+}
+
+extension Spot {
+    /// A place that belongs to it, on the dancer's own left, and the part of the body it is on.
+    func example(on body: SolvedPose, headSize: Float) -> (joint: Joint, at: V3) {
+        func head(_ up: Float) -> V3 { body[.head] + body.rotation[Joint.head.rawValue].act(V3(0.02, up * headSize, 0)) }
+        func torso(_ up: Float, _ out: Float) -> V3 { mix(body[.hips], body[.neck], t: up) + (body[.armL] - body[.armR]) * out }
+        return switch self {
+        case .crown: (.head, head(0.27))
+        case .face: (.head, head(0.10))
+        case .shoulder: (.armL, body[.armL])
+        case .arm: (.armL, mix(body[.armL], body[.foreL], t: 0.7))
+        case .hand: (.handL, body[.handL])
+        case .chest: (.chest, torso(0.75, 0.1))
+        case .belly: (.chest, torso(0.38, 0.05))
+        case .waist: (.chest, torso(0.38, 0.38))
+        case .back: (.chest, torso(0.6, 0.1))
+        case .hips: (.chest, torso(0, 0.2))
+        case .thigh: (.shinL, mix(body[.legL], body[.shinL], t: 0.45))
+        case .knee: (.shinL, body[.shinL])
+        case .foot: (.footL, body[.footL])
+        }
     }
 }
 #endif

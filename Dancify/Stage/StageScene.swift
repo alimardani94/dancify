@@ -24,6 +24,16 @@ struct StageCamera: Sendable {
         return SIMD2(Double(q.x * k), Double(q.y * k)) * pointsPerMetre + SIMD2(side / 2, side / 2)
     }
 
+    /// The spot `depth` in front of the dancer that appears this far from the floor point; the inverse of `project`.
+    func unproject(_ offset: SIMD2<Double>, depth: Float) -> SIMD2<Float> {
+        var p = V3(0, 0, depth)
+        for _ in 0..<5 {
+            let miss = (offset - (project(p) - floorPoint)) / pointsPerMetre
+            p += V3(Float(miss.x), Float(miss.y), 0)
+        }
+        return SIMD2(p.x, p.y)
+    }
+
     /// Where the floor under the dancer appears in the view.
     var floorPoint: SIMD2<Double> { project(.zero) }
 }

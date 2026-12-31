@@ -89,6 +89,8 @@ struct BodySim: Sendable {
     /// Asked for on top of an icon or of somebody, to be done down below.
     private var pending: Pastime?
     private var reaction: Reaction?
+    /// The ones before it, on their way out.
+    private var faded: [Reaction] = []
     /// Hands up against somebody who bumped into them.
     private var defence: Defence?
     private(set) var injury: Injury?
@@ -130,6 +132,12 @@ struct BodySim: Sendable {
     private var tip: Float = 1                // +1: head lands on the viewer's left
     private var cursor = SIMD2<Double>.zero
     private var grabOffset = SIMD2<Double>.zero
+    /// Set while they are held by an arm or a leg.
+    private var limb: LimbHold?
+    /// Where they were picked up, for when there is no floor to stand on.
+    private var pickedUpAt = SIMD2<Double>.zero
+    /// Thrown by a leg, they come down head first.
+    private var tumbles = false
     private var squashSpeed: Float = 0
     private var restingY: Double?             // where the dancer was put with gravity off
     private var danceAmount: Float = 0
@@ -148,7 +156,12 @@ struct BodySim: Sendable {
     // MARK: Input
 
     mutating func grab(_ joint: Joint, at point: SIMD2<Double>) {
-        enter(.held(joint), blend: 0.22)
+        enter(.held(joint), blend: 0.32)
+        // One way of saying how they are turned, so that the two poses can be mixed.
+        blendFrom.applySpin()
+        limb = LimbHold(joint, pose: pose, skeleton: skeleton)
+        pickedUpAt = position
+        tumbles = false
         roll = 0
         rollSpeed = 0
         velocity = .zero
@@ -156,11 +169,24 @@ struct BodySim: Sendable {
         grabOffset = screenPoint(skeleton.solve(pose)[joint]) - point
     }
 
-    /// A quick click rather than a drag.
+    /// What exactly is under the pointer, given the part of the body it is on.
+    func spot(_ joint: Joint, at point: SIMD2<Double>) -> (spot: Spot, side: Float) {
+        Spot.touched(joint, at: point, body: skeleton.solve(pose), headSize: skeleton.headSize, screen: screenPoint)
+    }
+
+    private mutating func endReaction() {
+        guard var old = reaction else { return }
+        old.leave()
+        faded.append(old)
+        reaction = nil
+    }
+
+    /// A quick click rather than a drag. They answer according to where it was.
     mutating func poke(_ joint: Joint, at point: SIMD2<Double>) {
         guard state == .grounded else { return }
-        let middle = screenPoint(skeleton.solve(pose)[.chest]).x, mine = cos(facing * .pi / 180) >= 0 ? 1.0 : -1.0
-        reaction = Reaction(joint: joint, side: (point.x - middle) * mine >= 0 ? 1 : -1)
+        let touch = spot(joint, at: point)
+        endReaction()
+        reaction = Reaction(touch.spot, side: touch.side)
         if case .pastime(.sit) = errand { return }
         if ascent != nil { return }
         stopErrand()
@@ -173,6 +199,15 @@ struct BodySim: Sendable {
         velocity = simd_clamp(velocity, SIMD2(repeating: -2600), SIMD2(repeating: 2600))
         let speed = simd_length(velocity)
         thrown = world.gravity && speed > Self.hurtSpeed ? Float(min(1, (speed - Self.hurtSpeed) / 1000)) : nil
+        tumbles = limb?.isLeg == true
+        // Still on the other foot: they only have to put this one down.
+        if limb != nil, world.gravity, thrown == nil, position.y - world.floorY < 0.02 * camera.pointsPerMetre, velocity.y < 200 {
+            velocity = .zero
+            restingY = nil
+            roll = 0
+            enter(.grounded, blend: 0.5)
+            return
+        }
         // Without gravity they can still be put on top of somebody.
         if world.gravity || findMount(world) != nil {
             restingY = nil
@@ -189,7 +224,7 @@ struct BodySim: Sendable {
     mutating func bump(from side: Float, shove: Double, returns: Bool = false) {
         guard state == .grounded, ascent == nil, perch == nil, ride == nil, !isWithPartner else { return }
         if let defence, defence.time < 1 { return }
-        reaction = nil
+        endReaction()
         if case .pastime = errand { stopErrand() }      // somebody walking carries on afterwards
         if returns, errand == nil { home = home ?? position.x }
         defence = Defence(side: side, shove: shove)
@@ -226,7 +261,7 @@ struct BodySim: Sendable {
     var isStanding: Bool { state == .grounded && errand == nil && ride == nil }
     /// Only standing about, or asleep: moving so slowly that fewer pictures a second do.
     var isCalm: Bool {
-        guard state == .grounded, ride == nil, !isCarrying, blendTime > blendLength, danceAmount < 0.01, comfort < 0.01, reaction == nil, defence == nil, pointer == nil,
+        guard state == .grounded, ride == nil, !isCarrying, blendTime > blendLength, danceAmount < 0.01, comfort < 0.01, reaction == nil, faded.isEmpty, defence == nil, pointer == nil,
               ascent == nil, abs(facingGoal - facing) < 0.5 || attention != nil, abs(squash) < 0.005 else { return false }
         return errand == nil || errand == .pastime(.nap) && errandClock > 4 && errandClock < Pastime.nap.length - 4
     }
@@ -271,7 +306,7 @@ struct BodySim: Sendable {
     mutating func ask(_ pastime: Pastime, isDancing: Bool) {
         guard state == .grounded else { return }
         if case let .perform(move) = pastime, isDancing { stopErrand(); choreographer.perform(move); return }
-        reaction = nil
+        endReaction()
         if ride != nil, !pastime.isForRiders { getOff(); if pastime.side == nil { pending = pastime }; return }
         if perch != nil, !Pastime.onPerch.contains(pastime) {
             if pastime == .sit { begin(.pastime(.dangle), asked: true); return }
@@ -476,14 +511,19 @@ struct BodySim: Sendable {
                     if errand == nil, home != nil, !world.isDancing { goHome() }
                 }
             }
+            for i in faded.indices {
+                faded[i].advance(dt)
+                faded[i].apply(to: &target, on: skeleton)
+            }
+            faded.removeAll(where: \.isOver)
             if reaction != nil {
                 reaction!.advance(dt)
-                reaction!.apply(to: &target)
+                reaction!.apply(to: &target, on: skeleton)
                 expression = reaction!.expression
                 if reaction!.isOver { reaction = nil }
             }
-        case let .held(joint):
-            target = dangle(from: joint, dt)
+        case .held:
+            target = limb == nil ? dangle(dt) : hang(floor, world, dt)
             expression = clock > 0.15 ? .scared : .happy
         case .falling:
             target = fall(dt, floor, world)
@@ -509,13 +549,14 @@ struct BodySim: Sendable {
 
         let t = smooth(blendTime / blendLength)
         pose = t < 1 ? blendFrom.mixed(target, t) : target
+        if t < 1 { limb?.pin(&pose, skeleton) }
         height = ride == nil ? Float((position.y - floor) / camera.pointsPerMetre) + drop : 0
 
         // Impacts squash the body like a spring.
         squashSpeed += (-squash * 420 - squashSpeed * 22) * dt
         squash = min(max(squash + squashSpeed * dt, -0.12), 0.32)
 
-        if case let .held(joint) = state { followCursor(joint, dt) }
+        if case let .held(joint) = state { followCursor(joint, dt, floor: limb != nil && world.gravity ? floor : nil) }
         if state != .grounded { chair *= exp(-dt * 14); prop = nil; drop = 0 }
         if let ride { position = seat(ride) + ride.slip }
     }
@@ -537,6 +578,7 @@ struct BodySim: Sendable {
         danceAmount = 0
         motion.reset()
         reaction = nil
+        faded = []
         defence = nil
         nursing = 0
         glance = .zero
@@ -550,6 +592,7 @@ struct BodySim: Sendable {
         ascent = nil
         ride = nil
         aim = nil
+        limb = nil
         if case .falling = next {} else { leaving = nil }
         switch next {
         case .held: thrown = nil; perch = nil; pending = nil; below = nil
@@ -802,18 +845,35 @@ struct BodySim: Sendable {
 
     // MARK: Carrying
 
-    private mutating func dangle(from joint: Joint, _ dt: Float) -> Pose {
-        var p = Pose()
-        // Struggles at first, then hangs there resignedly, wriggling now and then.
-        let effort = 0.30 + 0.70 * exp(-clock * 0.55) + 0.35 * smooth(sin(life * 0.8) * 4 - 2.6)
-        let kick = sin(life * 9) * effort, kick2 = sin(life * 7.3 + 1) * effort
-        // Arms and legs are heavy: they lag when the hand speeds up and swing on when it stops.
+    /// Arms and legs are heavy: they lag when the hand speeds up and swing on when it stops.
+    private mutating func lag(_ dt: Float) {
         let pull = simd_clamp((velocity - jolt) / Double(max(dt, 1e-3)) / camera.pointsPerMetre, SIMD2(repeating: -45), SIMD2(repeating: 45))
         jolt = velocity
         for _ in 0..<2 {
             flopSpeed += (SIMD2(-Float(pull.x), -Float(pull.y)) * 0.55 - flop * 90 - flopSpeed * 6.5) * (dt / 2)
             flop = simd_clamp(flop + flopSpeed * (dt / 2), SIMD2(repeating: -0.26), SIMD2(repeating: 0.26))
         }
+    }
+
+    /// Held by an arm or a leg, which follows the pointer while the rest stays upright.
+    private mutating func hang(_ floor: Double, _ world: Surroundings, _ dt: Float) -> Pose {
+        lag(dt)
+        let trail = Float(min(max(velocity.x / 1500, -1), 1)) * 0.5
+        rollSpeed += ((trail - roll) * 70 - rollSpeed * 9) * dt
+        roll += rollSpeed * dt
+        let metre = camera.pointsPerMetre
+        // Without gravity they stand on the air until they are pulled off the spot.
+        let lift = world.gravity ? max(0, position.y - floor) : simd_length(position - pickedUpAt)
+        let around = LimbHold.Around(lift: Float(lift / metre), speed: Float(velocity.x / metre), hasWeight: world.gravity, facing: facing, swing: roll, life: life, flop: flop)
+        return limb!.pose(want: camera.unproject(cursor + grabOffset - position, depth: limb!.target.z), around, skeleton: skeleton, dt)
+    }
+
+    private mutating func dangle(_ dt: Float) -> Pose {
+        var p = Pose()
+        // Struggles at first, then hangs there resignedly, wriggling now and then.
+        let effort = 0.30 + 0.70 * exp(-clock * 0.55) + 0.35 * smooth(sin(life * 0.8) * 4 - 2.6)
+        let kick = sin(life * 9) * effort, kick2 = sin(life * 7.3 + 1) * effort
+        lag(dt)
         p.hipsPosition = V3(0, 0.84, 0)
         p.spine = .turn(roll: 4 * kick2)
         p.head = .turn(pitch: 10, yaw: 16 * sin(life * 2.2))
@@ -827,23 +887,10 @@ struct BodySim: Sendable {
         p.armL.hand += V3(across * 1.2, flop.y * 1.3, ahead)
         p.armR.hand += V3(-across * 1.2, flop.y * 1.3, ahead)
         p.head = p.head * .turn(pitch: -40 * flop.y, roll: -55 * across)
-        let hanging = ArmTarget(0.10, 0.98, 0.02, elbow: V3(1, 0, -0.3))
-        var rest: Float = 0
-        switch joint {
-        case .handL, .foreL: p.armL = hanging
-        case .handR, .foreR: p.armR = hanging
-        // Picked up by a leg: hang upside down.
-        case .footL, .shinL, .footR, .shinR:
-            rest = roll < 0 ? -.pi : .pi
-            p.armL = ArmTarget(0.35, 0.85 + 0.1 * kick2, 0.15)
-            p.armR = ArmTarget(0.35, 0.85 - 0.1 * kick2, 0.15)
-        default: break
-        }
         p.spin = facing
         // The body trails behind the cursor like a pendulum.
         let trail = Float(min(max(velocity.x / 1500, -1), 1)) * 0.95
-        let goal = rest + (rest == 0 ? trail : -trail)
-        rollSpeed += ((goal - roll) * 70 - rollSpeed * 7) * dt
+        rollSpeed += ((trail - roll) * 70 - rollSpeed * 7) * dt
         roll += rollSpeed * dt
         p.rotateWhole(Quat(angle: roll, axis: [0, 0, 1]), about: V3(0, 0.84, 0))
         p.translate(V3(0, Self.headroom(roll), 0))
@@ -853,12 +900,14 @@ struct BodySim: Sendable {
     /// Lifts an upside-down body so its arms still fit in the window.
     private static func headroom(_ roll: Float) -> Float { 0.14 * (1 - cos(roll)) }
 
-    private mutating func followCursor(_ joint: Joint, _ dt: Float) {
+    /// `floor` keeps them from being pulled through it.
+    private mutating func followCursor(_ joint: Joint, _ dt: Float, floor: Double?) {
         let old = position
         let goal = cursor + grabOffset
         position += goal - screenPoint(skeleton.solve(pose)[joint])
-        // Slide the grabbed limb under the cursor, then keep it there.
-        grabOffset *= exp(-8 * Double(dt))
+        if let floor { position.y = max(position.y, floor) }
+        // Slide the body under the cursor, then keep it there. A limb stays held where it was taken, so nothing moves before the hand does.
+        if limb == nil { grabOffset *= exp(-8 * Double(dt)) }
         let raw = (position - old) / Double(dt)
         velocity += (raw - velocity) * min(1, Double(dt) * 14)
     }
@@ -941,7 +990,7 @@ struct BodySim: Sendable {
             daze = 1.25 + 1.3 * (thrown ?? 0)
             if let force = thrown {
                 // Upside down it is the head, sideways an arm, and otherwise a leg. Right on the screen is their own left.
-                let part: Injury.Part = abs(rollAtRelease) > 1.2 ? .head : abs(velocity.x) > -velocity.y ? .arm : .leg
+                let part: Injury.Part = tumbles || abs(rollAtRelease) > 1.2 ? .head : abs(velocity.x) > -velocity.y ? .arm : .leg
                 injury = Injury(part: part, side: velocity.x >= 0 ? 1 : -1, severity: force)
                 thrown = nil
             }

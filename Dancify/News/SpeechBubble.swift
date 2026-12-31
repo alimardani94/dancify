@@ -57,6 +57,70 @@ final class SpeechBubble {
     #endif
 }
 
+/// A few words over a dancer's head. Nothing to click, so clicks go through it.
+@MainActor
+final class ShoutBubble {
+    private let panel = BubblePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    private let host = NSHostingView(rootView: ShoutView(text: ""))
+    private(set) var speaker: String?
+    private var text: String?
+
+    init() {
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.ignoresMouseEvents = true
+        panel.animationBehavior = .utilityWindow
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = host
+    }
+
+    func say(_ line: String, from id: String) {
+        speaker = id
+        guard line != text else { return }
+        text = line
+        host.rootView = ShoutView(text: line)
+        host.layoutSubtreeIfNeeded()
+        panel.setContentSize(host.fittingSize)
+    }
+
+    func hide() {
+        speaker = nil
+        text = nil
+        if panel.isVisible { panel.orderOut(nil) }
+    }
+
+    /// Goes along with the head, a little behind it so that it doesn't shake with every beat.
+    func follow(_ head: SIMD2<Double>, on area: NSRect) {
+        let size = panel.frame.size
+        let x = min(max(head.x - size.width / 2, area.minX + 8), area.maxX - size.width - 8), y = min(max(head.y, area.minY + 8), area.maxY - size.height - 8)
+        let from = panel.frame.origin
+        let to = panel.isVisible ? NSPoint(x: from.x + (x - from.x) * 0.2, y: from.y + (y - from.y) * 0.2) : NSPoint(x: x, y: y)
+        if !panel.isVisible || abs(to.x - from.x) + abs(to.y - from.y) > 0.5 { panel.setFrameOrigin(to) }
+        if !panel.isVisible { panel.orderFrontRegardless(); panel.invalidateShadow() }
+    }
+
+    #if DEBUG
+    var status: String { "\(speaker ?? "nobody"): \(text ?? "-")" }
+    #endif
+}
+
+private struct ShoutView: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(text).font(.system(.title3, design: .rounded).weight(.semibold)).fixedSize()
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(.background, in: .rect(cornerRadius: 16))
+            Tail().fill(.background).frame(width: 18, height: 9)
+        }
+    }
+}
+
 private final class BubblePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

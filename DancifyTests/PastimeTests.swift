@@ -97,7 +97,7 @@ private struct Desktop {
     }
 
     @Test(arguments: Pastime.alone + [.dangle, .fight(side: 0, wins: true), .fight(side: 1, wins: false), .chat(side: 0, starts: true), .chat(side: 1, starts: false),
-        .scare(side: 0, sneaks: true), .scare(side: 1, sneaks: false), .kiss(side: 0, starts: true), .kiss(side: 1, starts: false), .whirl(side: 0), .whirl(side: 1), .highFive, .wave, .bow, .perform(.salsa)])
+        .scare(side: 0, sneaks: true), .scare(side: 1, sneaks: false), .kiss(side: 0, starts: true), .kiss(side: 1, starts: false), .whirl(side: 0), .whirl(side: 1), .highFive, .wave, .bow, .invite, .perform(.salsa)])
     func pastimesAreSmooth(pastime: Pastime) {
         let skeleton = Skeleton(p: Proportions())
         var last: SolvedPose?, fastest: (Float, String) = (0, "")
@@ -289,7 +289,7 @@ private struct Desktop {
         #expect(!d.director.hasRequest)
     }
 
-    @Test(arguments: [Pastime.highFive, .wave, .bow, .sit, .perform(.moonwalk)])
+    @Test(arguments: [Pastime.highFive, .wave, .bow, .invite, .sit, .perform(.moonwalk)])
     func requestsAreDoneWithAndWithoutMusic(pastime: Pastime) {
         for isDancing in [false, true] {
             var d = Desktop([500])

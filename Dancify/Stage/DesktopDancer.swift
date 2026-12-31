@@ -114,9 +114,17 @@ final class DesktopDancer: NSObject {
 
     /// Takes a speech bubble along, just over the head.
     func carry(_ bubble: SpeechBubble) {
-        let head = sim.screenPoint(stage.rig.solved[.head]), up = 0.47 * sim.camera.pointsPerMetre
-        bubble.follow(head + SIMD2(0, up), on: screen(under: sim.position).visibleFrame)
+        bubble.follow(overhead, on: screen(under: sim.position).visibleFrame)
     }
+    func carry(_ bubble: ShoutBubble) { bubble.follow(overhead, on: screen(under: sim.position).visibleFrame) }
+    private var overhead: SIMD2<Double> { sim.screenPoint(stage.rig.solved[.head]) + SIMD2(0, 0.47 * sim.camera.pointsPerMetre) }
+
+    /// Can get the others to dance, and drop what they are doing for it.
+    var canInvite: Bool { canAnnounce && !sim.isCarrying && !sim.isPerched && !sim.isClimbing && outing == nil }
+    /// On their feet and in view, so that it looks like their own idea.
+    var feelsLikeDancing: Bool { canInvite && !sim.isAsked && !sim.isLying && sim.chair < 0.02 && sim.walkingTo == nil && pressed == nil && isSeen }
+    var isInviting: Bool { sim.errand == .pastime(.invite) }
+    func invite() { sim.ask(.invite, isDancing: false) }
 
     func show(_ move: Move) { sim.ask(.perform(move), isDancing: isDancing) }
 
@@ -437,6 +445,8 @@ final class DesktopDancer: NSObject {
             i.representedObject = pastime
             menu.addItem(i)
         }
+        item("Let’s Dance", #selector(letsDanceAction))
+        menu.items.last?.isEnabled = model.canStartDancing && canInvite
         for pastime in [Pastime.highFive, .wave, .bow] { ask(pastime.title, pastime, in: menu) }
         let alone = NSMenu(), passing = NSMenuItem(title: "Pass the Time", action: nil, keyEquivalent: "")
         for pastime in Pastime.alone { ask(pastime.title, pastime, in: alone) }
@@ -518,6 +528,7 @@ final class DesktopDancer: NSObject {
     @objc private func meetAction(_ item: NSMenuItem) {
         if let kind = item.representedObject as? Pastime.Meeting { model.meet(spec.id, kind) }
     }
+    @objc private func letsDanceAction() { model.startDancing(spec.id) }
     @objc private func hopDownAction() { sim.hopDown() }
     @objc private func climbAction() {
         if let nearest = perches.min(by: { abs($0.x - sim.position.x) < abs($1.x - sim.position.x) }) { sim.begin(.climb(nearest), asked: true) }
