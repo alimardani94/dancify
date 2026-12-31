@@ -39,7 +39,7 @@ macOS 14.4 or later, on an Apple silicon or Intel Mac.
 
 ## Install
 
-1. Download `Dancify-1.9.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
+1. Download `Dancify-2.0.dmg` from the [latest release](https://github.com/alimardani94/dancify/releases/latest).
 2. Open it and drag **Dancify** to **Applications**.
 3. Open Dancify. The app isn't notarised by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down to the message about Dancify, and click **Open Anyway**.
 
